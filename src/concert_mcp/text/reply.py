@@ -58,6 +58,13 @@ NO_CANDIDATES_REPLY = (
 )
 PARTIFUL_NEED_TICKETS = "I need the ticket link to make the Partiful. Reply with it and I will make it."
 PARTIFUL_NO_EVENT_REPLY = "I found no calendar event for that show. Add the concert first, then ask for the Partiful."
+TICKETS_KEPT_REPLY = (
+    "Got the ticket link. The show is not on the calendar yet; "
+    "I will add the link and make the Partiful when the add finishes."
+)
+TICKETS_WOULD_KEEP_REPLY = "Would keep the ticket link until the show is added (dry run)."
+TICKETS_ATTACHED_NOTE = "Ticket link from /tickets attached."
+TICKETS_WAITING_NOTE = "A /tickets link is waiting in this topic; it attaches when a show is added here."
 PARTIFUL_NO_PHONE = (
     "Partiful has no phone number to text a code to. {operator}: set CONCERT_MCP_PARTIFUL_PHONE (README.md#partiful)."
 )
@@ -154,17 +161,18 @@ def render_same_show(
     differs: Sequence[str],
     html_link: str | None,
     refused_calendar: str | None = None,
+    notes: Sequence[str] = (),
 ) -> str:
     """An add refused because the show is already on the calendar under other details: the event that is there
     (its own title, time and place, not the add's), what the add said differently, and the way past it. With
-    `refused_calendar` the add was a plain event the ticket shows to be that concert."""
+    `refused_calendar` the add was a plain event the ticket shows to be that concert; `notes` follow the rest."""
     head = f"**Already on {calendar} as {title}** (nothing new created)"
-    notes = [f"Differs from what you sent: {'; '.join(differs)}"] if differs else []
+    lines = [f"Differs from what you sent: {'; '.join(differs)}"] if differs else []
     if refused_calendar:
-        notes.append(f"That ticket is the show above; nothing was added to {refused_calendar}.")
+        lines.append(f"That ticket is the show above; nothing was added to {refused_calendar}.")
     else:
-        notes.append(SAME_SHOW_FORCE)
-    return f"{head}\n{body}{_notes(notes)}\n[Open in Google Calendar]({event_link(html_link)})"
+        lines.append(SAME_SHOW_FORCE)
+    return f"{head}\n{body}{_notes([*lines, *notes])}\n[Open in Google Calendar]({event_link(html_link)})"
 
 
 def render_dry_add(calendar: str, body: str, notes: Sequence[str]) -> str:

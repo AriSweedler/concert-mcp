@@ -21,6 +21,7 @@ from typing import Any
 
 from concert_mcp.adapters.protocols import PartifulApi
 from concert_mcp.flows.invite_todo import todo_step
+from concert_mcp.flows.pending_tickets import pending_remember
 from concert_mcp.flows.records import find_record, forget_event, remember_concert, remember_invite
 from concert_mcp.flows.services import Services
 from concert_mcp.flows.setlist_playlist import event_for_show
@@ -59,6 +60,8 @@ from concert_mcp.text.reply import (
     PARTIFUL_NO_PHONE,
     PARTIFUL_NOT_UPDATED,
     PARTIFUL_UPDATED,
+    TICKETS_KEPT_REPLY,
+    TICKETS_WOULD_KEEP_REPLY,
     render_partiful,
     render_partiful_code_sent,
     render_partiful_signed_in,
@@ -371,6 +374,12 @@ def tickets_outcome(
             else:
                 # A caller that named the topic and nothing else meant "this topic's show": there is none.
                 hit = None if named_topic and not (artist and date) else _show_by_name(artist, date, svc)
+                if hit is None and named_topic and topic and link and not (artist and date):
+                    # /tickets typed while the topic's show is still being added: keep the link for that add.
+                    if dry_run:
+                        return Outcome(Kind.DRY_RUN, reply=TICKETS_WOULD_KEEP_REPLY)
+                    pending_remember(topic, link, svc)
+                    return Outcome(Kind.OK, reply=TICKETS_KEPT_REPLY, data={"pending": {"topic": topic, "link": link}})
                 if hit is None:
                     error = "no calendar event for the show"
                     return Outcome(Kind.NEED_USER, reply=PARTIFUL_NO_EVENT_REPLY, error=error)

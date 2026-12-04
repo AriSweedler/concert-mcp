@@ -41,7 +41,7 @@ from concert_mcp.text.records import (
     same_show_as,
     show_differs,
 )
-from concert_mcp.text.reply import PARTIFUL_NO_EVENT_REPLY, render_concerts
+from concert_mcp.text.reply import PARTIFUL_NO_EVENT_REPLY, TICKETS_KEPT_REPLY, render_concerts
 from conftest import LA, PAGE, PHONE, SHOW, TICKETS, add_zed_fox, run
 from conftest import TEASER_URL as TEASER
 from fakes import FakeCalendar, FakeClock, FakePartiful, MemoryState
@@ -441,8 +441,11 @@ def test_a_named_topic_finds_its_show_with_no_live_chat(svc_cli: Services, monke
     assert tickets_outcome(TICKETS, "", "", svc_cli, dry_run=True).kind is Kind.NEED_USER  # which show?
     named = tickets_outcome(TICKETS, "", "", svc_cli, dry_run=True, topic=TOPIC)
     assert named.kind is Kind.DRY_RUN and named.reply.startswith("**Would make the Partiful** Concert: Zed Fox at")
-    # A named topic that owns no show: there is nothing to attach the link to, and the reply says so.
-    empty = tickets_outcome(TICKETS, "", "", svc_cli, topic="-1001234567890:99")
+    # A named topic that owns no show yet: a link waits for the add there (beads-877v); with no link the reply says
+    # there is nothing to attach to.
+    kept = tickets_outcome(TICKETS, "", "", svc_cli, topic="-1001234567890:99")
+    assert kept.kind is Kind.OK and kept.reply == TICKETS_KEPT_REPLY
+    empty = tickets_outcome("", "", "", svc_cli, topic="-1001234567890:98")
     assert empty.kind is Kind.NEED_USER and empty.reply == PARTIFUL_NO_EVENT_REPLY
 
 

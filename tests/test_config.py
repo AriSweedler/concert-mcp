@@ -35,6 +35,14 @@ def test_gws_bin_found_in_a_fallback_dir_when_path_misses(tmp_path: Path, monkey
     assert s.openclaw_bin == "openclaw"  # not in any dir: the bare name, which the healthcheck reports
 
 
+def test_the_pending_tickets_file_sits_in_the_state_dir_unless_set(tmp_path: Path) -> None:
+    s = load_settings({"CONCERT_MCP_STATE_DIR": str(tmp_path / "state")}, home=tmp_path)
+    assert s.pending_tickets_file == tmp_path / "state" / "pending-tickets.json"
+    moved = load_settings({"CONCERT_MCP_PENDING_TICKETS_FILE": str(tmp_path / "p.json")}, home=tmp_path)
+    assert moved.pending_tickets_file == tmp_path / "p.json"
+    assert "CONCERT_MCP_PENDING_TICKETS_FILE" in [row[0] for row in env_table()]
+
+
 def test_env_over_toml_over_default(tmp_path: Path) -> None:
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()

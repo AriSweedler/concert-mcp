@@ -27,7 +27,7 @@ from concert_mcp.flows.services import Services
 from concert_mcp.flows.topics import make_topic_entry, topic_remember
 from concert_mcp.result import NEED_USER, Kind
 from concert_mcp.text.health import Check
-from concert_mcp.text.reply import PARTIFUL_NO_EVENT_REPLY
+from concert_mcp.text.reply import PARTIFUL_NO_EVENT_REPLY, TICKETS_KEPT_REPLY
 from conftest import PAGE, PHONE, SHOW, TICKET_TEXT, TICKETS, make_services, run
 from conftest import TEASER_URL as TEASER
 from conftest import add_zed_fox as concert
@@ -431,6 +431,103 @@ def test_concert_add_lands_whatever_partiful_does(
     svc.calendar = calendar
     out = concert(with_partiful(svc, FakePartiful()), text)
     assert out.kind is Kind.OK and "\nPartiful not made: Partiful failed: ProviderError: fake failure\n" in out.reply
+
+
+# ---------- a /tickets link sent while the show is being added (beads-877v) ----------
+
+TOPIC7 = "-1001234567890:7"
+OTHER = "https://www.ticketweb.com/event/zed-fox/456"
+
+
+def pending(svc: Services) -> dict[str, Any]:
+    return svc.state.read_json(svc.settings.pending_tickets_file, {})
+
+
+def test_a_link_for_a_topic_with_no_show_yet_is_kept(svc: Services) -> None:
+    with_partiful(svc, FakePartiful())
+    dry = tickets_outcome(TICKETS, "", "", svc, dry_run=True, topic=TOPIC7)
+    assert dry.kind is Kind.DRY_RUN and pending(svc) == {}
+    kept = tickets_outcome(TICKETS, "", "", svc, topic=TOPIC7)
+    assert kept.kind is Kind.OK and kept.reply == TICKETS_KEPT_REPLY
+    assert pending(svc)[TOPIC7]["link"] == TICKETS
+    assert tickets_outcome(OTHER, "", "", svc, topic=TOPIC7).kind is Kind.OK
+    assert pending(svc)[TOPIC7]["link"] == OTHER  # a second link replaces the first
+    bare = tickets_outcome("", "", "", svc, topic=TOPIC7)
+    assert bare.kind is Kind.NEED_USER and bare.reply == PARTIFUL_NO_EVENT_REPLY
+
+
+def test_the_add_in_that_topic_attaches_the_waiting_link(svc: Services) -> None:
+    partiful = FakePartiful(place=PLACE)
+    with_partiful(svc, partiful)
+    tickets_outcome(TICKETS, "", "", svc, topic=TOPIC7)
+    out = concert(svc)
+    assert out.kind is Kind.OK, out.reply
+    assert f"Tickets: {TICKETS}" in description(svc, out.data["id"])
+    assert f"Partiful: {PAGE}" in description(svc, out.data["id"])
+    assert len(partiful.events) == 1
+    assert pending(svc) == {}
+    assert "\nTicket link from /tickets attached.\n" in out.reply
+    # A /tickets after the add finds the show by its topic, as before.
+    again = tickets_outcome("", "", "", svc, topic=TOPIC7)
+    assert again.reply == f"This show already has a Partiful: [Partiful]({PAGE})"
+
+
+def test_a_repeat_add_that_updates_the_topics_event_attaches_it_too(svc: Services) -> None:
+    partiful = FakePartiful(place=PLACE)
+    with_partiful(svc, partiful)
+    first = concert(svc)
+    assert len(partiful.events) == 0  # no link yet, no invite
+    # A link kept in the instant before the first add registered the topic; the repeat add in the topic picks it up.
+    svc.state.write_json(svc.settings.pending_tickets_file, {TOPIC7: {"link": OTHER, "received_at": ""}})
+    out = concert(svc)
+    assert out.data["updated"] is True and out.data["id"] == first.data["id"]
+    assert description(svc, first.data["id"]).count("Tickets: ") == 1
+    assert f"Tickets: {OTHER}" in description(svc, first.data["id"]) and len(partiful.events) == 1
+    assert pending(svc) == {} and "\nTicket link from /tickets attached.\n" in out.reply
+
+    # An add whose show already has a ticket link leaves a waiting link alone: the event's own link stands.
+    svc.state.write_json(svc.settings.pending_tickets_file, {TOPIC7: {"link": TICKETS, "received_at": ""}})
+    again = concert(svc)
+    assert description(svc, first.data["id"]).count("Tickets: ") == 1
+    assert "Ticket link from /tickets attached." not in again.reply
+
+
+def test_an_exact_repeat_of_a_show_already_there_attaches_the_waiting_link(svc: Services) -> None:
+    partiful = FakePartiful(place=PLACE)
+    with_partiful(svc, partiful)
+    event = svc.calendar.seed_event("cal-concerts", summary="Zed Fox", start=SHOW, location="The Quarry, San Francisco")
+    tickets_outcome(TICKETS, "", "", svc, topic=TOPIC7)
+    out = concert(svc)
+    assert out.kind is Kind.DUPLICATE and out.data["id"] == event["id"]
+    assert f"Tickets: {TICKETS}" in description(svc, event["id"]) and len(partiful.events) == 1
+    assert pending(svc) == {} and "\nTicket link from /tickets attached.\n" in out.reply
+
+
+def test_an_add_refused_as_another_show_or_failed_leaves_the_link_waiting(
+    settings: Settings, now: datetime, forum_route: dict[str, Any]
+) -> None:
+    svc = make_services(settings, now, route=forum_route, text=TICKET_TEXT)
+    with_partiful(svc, FakePartiful(place=PLACE))
+    svc.calendar.seed_event("cal-concerts", summary="Glass Harbor", start=SHOW, location="The Quarry, San Francisco")
+    tickets_outcome(TICKETS, "", "", svc, topic=TOPIC7)
+    out = concert(svc)
+    assert out.kind is Kind.DUPLICATE and out.reply.startswith("**Already on Concerts as Glass Harbor**")
+    assert "\nA /tickets link is waiting in this topic; it attaches when a show is added here.\n" in out.reply
+    assert pending(svc)[TOPIC7]["link"] == TICKETS
+
+    failing = make_services(settings, now, route=forum_route, text=TICKET_TEXT)
+    failing.calendar = FakeCalendar(calendars=CALENDARS, fail="insert_event")
+    tickets_outcome(TICKETS, "", "", failing, topic=TOPIC7)
+    assert concert(with_partiful(failing, FakePartiful())).kind is Kind.ERROR
+    assert pending(failing)[TOPIC7]["link"] == TICKETS
+
+
+def test_an_add_outside_a_topic_reads_no_waiting_link(svc_cli: Services) -> None:
+    with_partiful(svc_cli, FakePartiful(place=PLACE))
+    svc_cli.state.write_json(svc_cli.settings.pending_tickets_file, {TOPIC7: {"link": TICKETS, "received_at": ""}})
+    out = concert(svc_cli)
+    assert out.kind is Kind.OK and "Ticket link from /tickets attached." not in out.reply
+    assert pending(svc_cli)[TOPIC7]["link"] == TICKETS
 
 
 # ---------- healthcheck, server, CLI ----------

@@ -16,6 +16,7 @@ from typing import Any
 from concert_mcp.config import Settings
 from concert_mcp.flows.invite_todo import drop_todo, todo_of, todo_step
 from concert_mcp.flows.lineup import add_lineup_to_event
+from concert_mcp.flows.pending_tickets import pending_forget, pending_link
 from concert_mcp.flows.records import all_records, forget_event, remember_concert, remember_setlist_guess
 from concert_mcp.flows.services import Services
 from concert_mcp.flows.setlist_guess import guess_setlist_page
@@ -60,6 +61,8 @@ from concert_mcp.text.naming import topic_name
 from concert_mcp.text.partiful import PARTIFUL_PREFIX, TICKETS_PREFIX, setlist_page, ticket_link_in
 from concert_mcp.text.records import SAME_ORDER, SameShow, same_show_as, show_differs
 from concert_mcp.text.reply import (
+    TICKETS_ATTACHED_NOTE,
+    TICKETS_WAITING_NOTE,
     changed_note,
     dropped_note,
     partiful_note,
@@ -436,13 +439,21 @@ def _add_event(req: AddRequest, svc: Services) -> Outcome:
                 links["Expected"] = step.lineup.sources[0]  # the page the set times were read from
             common["lineup"] = step.lineup.to_json()
             common["description"] = ordered_lines([*common["description"], *extra])
+        # A /tickets link typed while this add was running waits in the topic (flows/pending_tickets.py); read
+        # late, so a link sent during the teaser, venue lookup, insert and lineup is picked up by this add.
+        show_link = tickets
+        has_link = any(ln.startswith(TICKETS_PREFIX) for ln in common["description"])
+        queued = pending_link(key, svc) if (req.concert and event_id and key and not has_link) else None
+        if queued is not None:
+            show_link = queued.link
+            common["description"] = ordered_lines([*common["description"], f"{TICKETS_PREFIX}{show_link}"])
         if req.concert and event_id and any(ln.startswith(TICKETS_PREFIX) for ln in common["description"]):
             # A show with a ticket link is expressed as a Partiful invite (flows/partiful.py); one that already
             # has a page keeps it. Nothing here can fail the add. Imported here: flows/partiful.py finds a show's
             # event through event_delete, which imports this module.
             from concert_mcp.flows.partiful import invite_step
 
-            invite = invite_step(event_cal_id, event_id, tickets, svc)
+            invite = invite_step(event_cal_id, event_id, show_link, svc)
             common["partiful"] = invite.to_json()
             note = partiful_note(invite, svc.operator)
             if note:
@@ -480,6 +491,13 @@ def _add_event(req: AddRequest, svc: Services) -> Outcome:
             except Exception as e:  # noqa: BLE001 - a state-file hiccup must not fail an add that landed
                 log_warn(f"topic registry not written | error='{type(e).__name__}: {e}'")
                 more_notes.append(f"Topic not remembered: {type(e).__name__}")
+        if queued is not None and key:
+            # The add landed with the waiting link: it is used up.
+            try:
+                pending_forget(key, svc)
+            except Exception as e:  # noqa: BLE001 - the link is on the event; a stale entry re-attaches nothing new
+                log_warn(f"pending ticket link not cleared | error='{type(e).__name__}: {e}'")
+            more_notes.append(TICKETS_ATTACHED_NOTE)
         if req.concert and route and s.send and s.rename_topics:
             topic_status = svc.chat.rename_topic(ft[0], ft[1], topic) if ft else NOT_FORUM_TOPIC
         else:
@@ -546,8 +564,17 @@ def _add_event(req: AddRequest, svc: Services) -> Outcome:
             same, live = found
             differs = show_differs(live, summary=p.title, start=p.start, location=location)
             if differs or not req.concert:
+                # A waiting /tickets link stays: which show this topic means is in dispute, and a link on the wrong
+                # event makes a wrong invite.
+                waiting = bool(req.concert and key and pending_link(key, svc))
                 return refused_as_same_show(
-                    same, live, differs, common, refused_calendar=None if req.concert else cal_name, svc=svc
+                    same,
+                    live,
+                    differs,
+                    common,
+                    refused_calendar=None if req.concert else cal_name,
+                    waiting_link=waiting,
+                    svc=svc,
                 )
             e, e_cal_id = live, same.calendar_id
     if e is not None:
@@ -641,6 +668,7 @@ def refused_as_same_show(
     common: Mapping[str, Any],
     *,
     refused_calendar: str | None,
+    waiting_link: bool = False,
     svc: Services,
 ) -> Outcome:
     """Nothing created, nothing patched, no topic registered: the reply names the event that is there."""
@@ -659,6 +687,7 @@ def refused_as_same_show(
         differs=differs,
         html_link=live.get("htmlLink"),
         refused_calendar=refused_calendar,
+        notes=[TICKETS_WAITING_NOTE] if waiting_link else [],
     )
     data = {
         **common,
