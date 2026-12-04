@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from concert_mcp.flows.records import all_records
 from concert_mcp.flows.services import Services
-from concert_mcp.result import FixInput, Kind, NeedUser, Outcome, ProviderError, crash_outcome, outcome_from
+from concert_mcp.result import Kind, Outcome, ProviderError, crash_outcome
 from concert_mcp.text.upcoming import render_upcoming_html, render_upcoming_subject, upcoming
 
 GMAIL_NOT_SET_UP = "{operator}: Gmail is not set up on the host."
@@ -38,7 +38,5 @@ def upcoming_outcome(svc: Services, *, dry_run: bool = False) -> Outcome:
     except ProviderError as e:
         reply = GMAIL_REFUSED.format(operator=svc.operator)
         return Outcome(Kind.ERROR, reply=reply, error=str(e.error)[:300], data={"provider": e.provider})
-    except (FixInput, NeedUser) as e:
-        return outcome_from(e)
     except Exception as e:  # noqa: BLE001 - a command never raises
         return crash_outcome(e, svc.operator)

@@ -23,6 +23,7 @@ from concert_mcp.flows.partiful import (
     request_code,
     tickets_outcome,
 )
+from concert_mcp.flows.pending_tickets import pending_forget
 from concert_mcp.flows.services import Services
 from concert_mcp.flows.topics import make_topic_entry, topic_remember
 from concert_mcp.result import NEED_USER, Kind
@@ -454,6 +455,8 @@ def test_a_link_for_a_topic_with_no_show_yet_is_kept(svc: Services) -> None:
     assert pending(svc)[TOPIC7]["link"] == OTHER  # a second link replaces the first
     bare = tickets_outcome("", "", "", svc, topic=TOPIC7)
     assert bare.kind is Kind.NEED_USER and bare.reply == PARTIFUL_NO_EVENT_REPLY
+    assert pending_forget(TOPIC7, svc) is True
+    assert pending_forget(TOPIC7, svc) is False and pending(svc) == {}
 
 
 def test_the_add_in_that_topic_attaches_the_waiting_link(svc: Services) -> None:
@@ -528,6 +531,20 @@ def test_an_add_outside_a_topic_reads_no_waiting_link(svc_cli: Services) -> None
     out = concert(svc_cli)
     assert out.kind is Kind.OK and "Ticket link from /tickets attached." not in out.reply
     assert pending(svc_cli)[TOPIC7]["link"] == TICKETS
+
+
+def test_a_waiting_link_not_cleared_never_fails_the_add(svc: Services, monkeypatch) -> None:
+    from concert_mcp.flows import concert_add
+
+    with_partiful(svc, FakePartiful(place=PLACE))
+    tickets_outcome(TICKETS, "", "", svc, topic=TOPIC7)
+
+    def broken(key: str, svc: Services) -> bool:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(concert_add, "pending_forget", broken)
+    out = concert(svc)
+    assert out.kind is Kind.OK and "\nTicket link from /tickets attached.\n" in out.reply
 
 
 # ---------- healthcheck, server, CLI ----------

@@ -310,3 +310,18 @@ def test_a_call_no_session_holds_runs_with_no_topic(
     assert text.endswith("NOT SENT: no live chat (CLI run)")
     # The live topic's text (another topic's ticket) never reached the flow.
     assert ("recent_text", {"now_s": now.timestamp(), "session_id": "s1"}) not in svc.context.calls
+
+
+def test_a_lookup_that_breaks_runs_the_call_with_no_topic(
+    settings: Settings, now: datetime, forum_route: dict[str, Any], ticket_text: str
+) -> None:
+    svc = make_services(settings, now, route=forum_route, text="")
+
+    def broken(now_s: float, tool: str, args: Any) -> Any:
+        raise RuntimeError("store locked")
+
+    svc.context.call_route = broken  # type: ignore[method-assign]
+    build_server(svc)
+    text = concert_add(artist="Zed Fox", start="2026-11-14 20:30", venue="The Quarry", source_text=ticket_text)
+    assert text.endswith("NOT SENT: no live chat (CLI run)")
+    assert svc.state.read_json(settings.topics_file, {}) == {} and svc.chat.renamed == []

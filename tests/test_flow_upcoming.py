@@ -8,11 +8,34 @@ from typing import Any
 from concert_mcp.config import Settings
 from concert_mcp.flows.healthcheck import run_healthcheck
 from concert_mcp.flows.records import remember_concert, remember_invite
+from concert_mcp.flows.services import Services
 from concert_mcp.flows.upcoming import upcoming_outcome
 from concert_mcp.result import Kind
 from concert_mcp.text.health import Check
-from conftest import LA, make_services
+from conftest import LA, make_services, run
 from fakes import FakeCalendar, FakeGmail
+
+
+class Exploding(FakeGmail):
+    def profile_address(self) -> str:
+        raise RuntimeError("boom")
+
+
+def test_a_crash_is_the_crash_reply_never_an_exception(settings: Settings, now: datetime) -> None:
+    svc = make_services(settings, now, route=None, text="")
+    svc.gmail = Exploding()
+    out = upcoming_outcome(svc)
+    assert out.kind is Kind.ERROR and "RuntimeError" in (out.error or "")
+
+
+def test_the_upcoming_command(cli_env: Services, monkeypatch, capsys) -> None:
+    cli_env.gmail = FakeGmail()
+    code, out, _err = run(monkeypatch, capsys, ["upcoming", "--dry-run", "--no-send"])
+    assert code == 0 and out.startswith("**Would mail fan@example.com**: What's next: no concerts\n")
+    code, out, _err = run(monkeypatch, capsys, ["upcoming", "--no-send"])
+    assert code == 0 and out.startswith("Sent: 0 upcoming shows to fan@example.com")
+    assert len(cli_env.gmail.sent) == 1
+
 
 PAGE = "https://partiful.com/e/fake123"
 

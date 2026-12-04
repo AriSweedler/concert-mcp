@@ -673,11 +673,8 @@ def refused_as_same_show(
 ) -> Outcome:
     """Nothing created, nothing patched, no topic registered: the reply names the event that is there."""
     title = str(live.get("summary") or "")
-    start = _when(live.get("start"))
-    try:
-        when = fmt_start(datetime.fromisoformat(start).astimezone(svc.tz)) if "T" in start else start
-    except ValueError:
-        when = start
+    start = _when(live.get("start"))  # the calendar's own RFC 3339 time, or an all-day date
+    when = fmt_start(datetime.fromisoformat(start).astimezone(svc.tz)) if "T" in start else start
     where = venue_name_of(str(live.get("location") or ""))
     calendar = svc.settings.concerts_calendar
     reply = render_same_show(

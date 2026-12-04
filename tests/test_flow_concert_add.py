@@ -248,6 +248,34 @@ class TestSameShow:
         assert out.kind is Kind.OK
         assert len(svc.calendar.inserted) == 1
 
+    def test_a_concert_prefix_is_the_same_title(self, svc, ticket_text):
+        e = svc.calendar.seed_event(
+            "cal-concerts", summary="[Concert] Zed Fox", start=datetime(2026, 11, 14, 20, 30, tzinfo=LA), location=VENUE
+        )
+        out = concert(svc, source_text=ticket_text)
+        assert out.kind is Kind.DUPLICATE and out.data["id"] == e["id"]
+        assert out.reply.startswith("**Already on Concerts** (nothing new created)\n")
+        assert svc.calendar.inserted == []
+
+    def test_an_unreadable_calendar_or_cache_proves_nothing_and_the_add_goes_on(
+        self, settings, now, ticket_text, monkeypatch
+    ):
+        from concert_mcp.flows import concert_add
+
+        svc = services(settings, now, route=None, text="")
+        assert concert(svc, source_text=ticket_text).kind is Kind.OK
+        svc.calendar.fail = "get_event"  # the artist+day record cannot be read live
+        out = concert(svc, start="2026-11-14 22:00", source_text="")  # no ticket text: its 8:30 show time stays out
+        assert out.kind is Kind.OK and len(svc.calendar.inserted) == 2
+        svc.calendar.fail = None
+
+        def unreadable(*_a, **_kw):
+            raise OSError("cache unreadable")
+
+        monkeypatch.setattr(concert_add, "all_records", unreadable)
+        assert concert(svc, artist="Glass Harbor", start="2026-11-30 20:00", source_text="").kind is Kind.OK
+        assert len(svc.calendar.inserted) == 3
+
 
 class TestShowTime:
     def test_start_at_doors_is_corrected_to_the_certain_show_time(self, svc, ticket_text):

@@ -115,6 +115,7 @@ def test_same_show_as_and_show_differs() -> None:
     assert check(events=[{**at_venue, "status": "cancelled"}], records=[]) is None
     assert check(events=[{**at_venue, "location": "Cafe Lune, Oakland"}], records=[]) is None
     assert check(artist="Kip Moon", records=[plain]) is None
+    assert check(events=[{**at_venue, "start": {"dateTime": "not a time"}}], records=[]) is None
 
     # show_differs_titles_by_case_and_venue_by_name:
     assert (

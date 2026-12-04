@@ -208,3 +208,19 @@ def test_call_sessions() -> None:
     # call_sessions_one_session_counted_once:
     rows = [("s_a", wrapped_call(model_args)), ("s_a", direct_call(model_args))]
     assert call_sessions(rows, "concert_add", CALL) == ["s_a"]
+
+    # call_sessions_arguments_as_a_json_string_and_items_before_the_call:
+    text_then_call = [
+        {"type": "text", "text": "Adding it."},
+        {"type": "toolCall", "id": "c1", "name": "concert__concert_add", "arguments": json.dumps(model_args)},
+    ]
+    as_string = json.dumps({"message": {"role": "assistant", "content": text_then_call}})
+    assert call_sessions([("s_a", as_string)], "concert_add", CALL) == ["s_a"]
+
+    # call_sessions_unreadable_arguments_match_only_an_empty_call:
+    bad = [
+        ("s_b", direct_call("{not json")),  # type: ignore[arg-type]
+        ("s_c", direct_call(["a", "list"])),  # type: ignore[arg-type]
+    ]
+    assert call_sessions(bad, "concert_add", CALL) == []
+    assert call_sessions(bad, "concert_add", {}) == ["s_b", "s_c"]
