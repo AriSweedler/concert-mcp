@@ -20,6 +20,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BeforeValidator, Field
 
 from concert_mcp import __version__
+from concert_mcp.adapters.openclaw import BoundContext
 from concert_mcp.calllog import record_call
 from concert_mcp.config import load_settings
 from concert_mcp.flows.concert_add import add_concert, add_plain
@@ -106,6 +107,13 @@ def _run(name: str, make: Callable[[Services, dict[str, str]], Outcome], **args:
     except Exception as exc:
         return _crash_text(exc)
     record_call(svc.settings.state_dir, name, args)
+    try:
+        # The call's own topic, found from the call itself, held for every flow and the delivery of this call.
+        sid, route = svc.context.call_route(svc.clock.time(), name, args)
+        svc = svc.with_context(BoundContext(sid, route, svc.context))
+    except Exception as exc:  # noqa: BLE001 - never a guess: a call that cannot be placed runs with no topic
+        log_warn(f"call not placed | {kv(tool=name, error=repr(exc)[:200])}")
+        svc = svc.with_context(BoundContext(None, None, svc.context))
     try:
         outcome, delivery, text = run_tool(lambda: make(svc, args), svc, tool=name, guard=True)
     except Exception as exc:  # run_tool already turns a flow crash into a reply; this covers the delivery layer itself

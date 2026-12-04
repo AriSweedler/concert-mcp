@@ -648,6 +648,9 @@ class FakeContext:
         self.session_id = session_id
         self.text = text
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        # Two topics at once: source_text -> (session_id, route), and each session's own recent text.
+        self.routes_by_call: dict[str, tuple[str, dict[str, Any]]] | None = None
+        self.texts_by_session: dict[str | None, str] = {}
 
     def live_route(self, now_s: float) -> tuple[str | None, dict[str, Any] | None]:
         self.calls.append(("live_route", {"now_s": now_s}))
@@ -657,7 +660,18 @@ class FakeContext:
 
     def recent_text(self, now_s: float, session_id: str | None) -> str:
         self.calls.append(("recent_text", {"now_s": now_s, "session_id": session_id}))
-        return self.text
+        return self.texts_by_session.get(session_id, self.text) if session_id is not None else self.text
+
+    def call_route(
+        self, now_s: float, tool: str, args: Mapping[str, object]
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """The session a call came from: `routes_by_call` keyed by the call's source_text when a test holds several
+        sessions, else the one fixed route (as live_route answers)."""
+        self.calls.append(("call_route", {"now_s": now_s, "tool": tool}))
+        if self.routes_by_call is not None:
+            hit = self.routes_by_call.get(str(args.get("source_text") or ""))
+            return (hit[0], copy.deepcopy(hit[1])) if hit else (None, None)
+        return self.live_route(now_s)
 
 
 class MemoryState:

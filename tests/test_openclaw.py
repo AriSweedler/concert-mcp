@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from concert_mcp.adapters.openclaw import NullContext, OpenClawChat, OpenClawContext
+from concert_mcp.adapters.openclaw import BoundContext, NullContext, OpenClawChat, OpenClawContext
 from concert_mcp.config import Settings
 from concert_mcp.proc import RunResult
 from concert_mcp.text import routes
@@ -306,3 +306,85 @@ def test_recent_text_drops_rows_older_than_the_window(settings: Settings, now: d
         ],
     )
     assert OpenClawContext(settings).recent_text(now_s, "s1") == "just inside"
+
+
+# --- OpenClawContext.call_route and BoundContext ---------------------------------------------------------------------
+
+ZED = {"artist": "Zed Fox", "start": "2026-11-14 20:30", "venue": "The Quarry", "source_text": "ZED FOX ticket"}
+
+
+def tool_call_event(args: dict[str, Any], tool: str = "concert__concert_add") -> str:
+    """The assistant message OpenClaw commits before it calls the server, in the `tool_call` wrapper shape."""
+    item = {"type": "toolCall", "id": "c1", "name": "tool_call", "arguments": {"id": tool, "args": args}}
+    return json.dumps({"type": "message", "message": {"role": "assistant", "content": [item]}})
+
+
+def test_call_route_names_the_calls_own_session_not_the_newest_speaker(settings: Settings, now: datetime) -> None:
+    now_s, t = now.timestamp(), ms(now)
+    kip = {**ZED, "artist": "Kip Moon", "source_text": "KIP MOON ticket"}
+    build_db(
+        settings,
+        sessions=[
+            ("s_a", route_entry(now - timedelta(seconds=90), thread=7)),
+            ("s_b", route_entry(now - timedelta(seconds=5), thread=9)),  # spoke last
+        ],
+        events=[
+            ("s_a", t - 2000, tool_call_event(ZED)),
+            ("s_b", t - 1000, tool_call_event(kip)),
+            ("s_b", t - 500, user_event("ZED FOX ticket")),  # the same words as a user message are not the call
+        ],
+    )
+    ctx = OpenClawContext(settings)
+    assert ctx.live_route(now_s)[0] == "s_b"
+    sid, route = ctx.call_route(now_s, "concert_add", ZED)
+    assert sid == "s_a"
+    assert route is not None and route["thread"] == {"id": 7}
+
+
+def test_call_route_unplaced_when_no_session_or_two_hold_the_call(settings: Settings, now: datetime) -> None:
+    now_s, t = now.timestamp(), ms(now)
+    sessions = [("s_a", route_entry(now, thread=7)), ("s_b", route_entry(now, thread=9))]
+    build_db(settings, sessions=sessions, events=[("s_a", t - 1000, tool_call_event(ZED))])
+    ctx = OpenClawContext(settings)
+    assert ctx.call_route(now_s, "concert_add", {**ZED, "artist": "Kip Moon"}) == (None, None)
+    assert ctx.call_route(now_s, "lineup", ZED) == (None, None)
+    settings.session_db.unlink()
+    events = [("s_a", t - 1000, tool_call_event(ZED)), ("s_b", t - 900, tool_call_event(ZED))]
+    build_db(settings, sessions=sessions, events=events)
+    assert ctx.call_route(now_s, "concert_add", ZED) == (None, None)
+
+
+def test_call_route_ignores_calls_older_than_the_window_and_a_missing_db(settings: Settings, now: datetime) -> None:
+    now_s, t = now.timestamp(), ms(now)
+    ctx = OpenClawContext(settings)
+    assert ctx.call_route(now_s, "concert_add", ZED) == (None, None)
+    build_db(settings, sessions=[("s_a", route_entry(now))], events=[("s_a", t - 901_000, tool_call_event(ZED))])
+    assert ctx.call_route(now_s, "concert_add", ZED) == (None, None)
+
+
+def test_recent_text_with_a_session_never_reads_the_gateway_wide_ocr(settings: Settings, now: datetime) -> None:
+    now_s, t = now.timestamp(), ms(now)
+    write_ocr(settings, "ANOTHER TOPIC'S TICKET", age_s=10, now_s=now_s)
+    build_db(settings, events=[("s_a", t - 1000, user_event("from s_a"))])
+    ctx = OpenClawContext(settings)
+    assert ctx.recent_text(now_s, "s_a") == "from s_a"
+    assert ctx.recent_text(now_s, None) == "ANOTHER TOPIC'S TICKET\nfrom s_a"
+
+
+def test_bound_context_answers_with_its_session_only(settings: Settings, now: datetime) -> None:
+    now_s, t = now.timestamp(), ms(now)
+    build_db(
+        settings,
+        sessions=[("s_a", route_entry(now, thread=7)), ("s_b", route_entry(now, thread=9))],
+        events=[("s_a", t - 2000, user_event("from s_a")), ("s_b", t - 1000, user_event("from s_b"))],
+    )
+    inner = OpenClawContext(settings)
+    route = json.loads(route_entry(now, thread=7))["delivery"]["route"]
+    bound = BoundContext("s_a", route, inner)
+    assert bound.live_route(now_s) == ("s_a", route)
+    assert bound.call_route(now_s, "lineup", {}) == ("s_a", route)
+    assert bound.recent_text(now_s, None) == "from s_a"
+    unplaced = BoundContext(None, None, inner)
+    assert unplaced.live_route(now_s) == (None, None)
+    assert unplaced.recent_text(now_s, "s_b") == ""
+    assert NullContext().call_route(now_s, "concert_add", ZED) == (None, None)

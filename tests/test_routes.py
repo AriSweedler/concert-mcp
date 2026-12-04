@@ -7,7 +7,15 @@ from __future__ import annotations
 
 import json
 
-from concert_mcp.text.routes import ChatTarget, chat_target, forum_target, forum_topic, pick_live_route, user_texts
+from concert_mcp.text.routes import (
+    ChatTarget,
+    call_sessions,
+    chat_target,
+    forum_target,
+    forum_topic,
+    pick_live_route,
+    user_texts,
+)
 
 CHAT = "-1001234567890"
 CUTOFF_MS = 1_000_000.0
@@ -144,3 +152,59 @@ def test_routes() -> None:
 
 def event(role: str, content) -> tuple[str]:
     return (json.dumps({"message": {"role": role, "content": content}}),)
+
+
+# ---------- call_sessions ----------
+
+TICKET = "ZED FOX at The Quarry, Sat Nov 14, 8:30 PM"
+CALL = {"artist": "Zed Fox", "start": "2026-11-14 20:30", "venue": "", "source_text": TICKET}
+
+
+def wrapped_call(args: dict) -> str:
+    """An assistant message calling the tool through OpenClaw's `tool_call` wrapper (the local model's shape)."""
+    item = {
+        "type": "toolCall",
+        "id": "c1",
+        "name": "tool_call",
+        "arguments": {"id": "concert__concert_add", "args": args},
+    }
+    return json.dumps({"type": "message", "message": {"role": "assistant", "content": [item]}})
+
+
+def direct_call(args: dict) -> str:
+    """An assistant message calling the tool by name."""
+    item = {"type": "toolCall", "id": "c1", "name": "concert__concert_add", "arguments": args}
+    return json.dumps({"type": "message", "message": {"role": "assistant", "content": [item]}})
+
+
+def test_call_sessions() -> None:
+    # The model's arguments, as the store keeps them, against the server's cleaned ones ("" for a missing parameter).
+    model_args = {"artist": "Zed Fox", "start": "2026-11-14 20:30", "source_text": f"  {TICKET}\n"}
+    other = {"artist": "Kip Moon", "start": "2026-12-01 20:00", "source_text": "KIP MOON"}
+
+    # call_sessions_wrapper_shape_names_its_session:
+    rows = [("s_a", wrapped_call(model_args)), ("s_b", wrapped_call(other))]
+    assert call_sessions(rows, "concert_add", CALL) == ["s_a"]
+
+    # call_sessions_direct_shape_names_its_session:
+    rows = [("s_b", direct_call(other)), ("s_a", direct_call(model_args))]
+    assert call_sessions(rows, "concert_add", CALL) == ["s_a"]
+
+    # call_sessions_same_call_in_two_sessions_is_unplaced:
+    rows = [("s_a", wrapped_call(model_args)), ("s_b", direct_call(model_args))]
+    assert call_sessions(rows, "concert_add", CALL) == ["s_a", "s_b"]
+
+    # call_sessions_no_match_other_tool_user_text_and_garbage:
+    rows = [
+        ("s_b", wrapped_call(other)),
+        ("s_c", wrapped_call(model_args).replace("concert__concert_add", "concert__lineup")),
+        ("s_d", json.dumps({"message": {"role": "user", "content": TICKET}})),
+        ("s_e", "{not json"),
+        ("s_f", "[]"),
+    ]
+    assert call_sessions(rows, "concert_add", CALL) == []
+    assert call_sessions([], "concert_add", CALL) == []
+
+    # call_sessions_one_session_counted_once:
+    rows = [("s_a", wrapped_call(model_args)), ("s_a", direct_call(model_args))]
+    assert call_sessions(rows, "concert_add", CALL) == ["s_a"]

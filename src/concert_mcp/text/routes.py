@@ -8,6 +8,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from concert_mcp.text.titles import clean_param
+
 
 @dataclass(frozen=True)
 class ChatTarget:
@@ -91,3 +93,59 @@ def user_texts(event_rows: Iterable[tuple[str]]) -> list[str]:
         except Exception:
             continue
     return texts
+
+
+def _call_args(raw: object) -> dict[str, str]:
+    """A tool call's arguments as the server sees them: each value cleaned like a Param, empty ones dropped (the
+    server fills a parameter the model left out with '')."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    if not isinstance(raw, Mapping):
+        return {}
+    cleaned = {str(k): clean_param(v) for k, v in raw.items()}
+    return {k: v for k, v in cleaned.items() if v}
+
+
+def _names_tool(name: object, tool: str) -> bool:
+    return isinstance(name, str) and (name == tool or name.endswith(f"__{tool}"))
+
+
+def _tool_calls(event: Mapping[str, Any], tool: str) -> list[dict[str, str]]:
+    """The arguments of each call to `tool` in an assistant message: called directly (`name` is the tool) or through
+    OpenClaw's `tool_call` wrapper (`arguments.id` is the tool, `arguments.args` its arguments)."""
+    m = event.get("message") or {}
+    if not isinstance(m, Mapping) or m.get("role") != "assistant" or not isinstance(m.get("content"), list):
+        return []
+    found: list[dict[str, str]] = []
+    for item in m["content"]:
+        if not isinstance(item, Mapping) or item.get("type") != "toolCall":
+            continue
+        args = item.get("arguments")
+        if _names_tool(item.get("name"), tool):
+            found.append(_call_args(args))
+        elif isinstance(args, Mapping) and _names_tool(args.get("id"), tool):
+            found.append(_call_args(args.get("args")))
+    return found
+
+
+def call_sessions(rows: Iterable[tuple[str, str]], tool: str, args: Mapping[str, object]) -> list[str]:
+    """The sessions whose transcript holds this very call: an assistant message calling `tool` with these arguments.
+
+    `rows` are (session_id, event_json). One session is the topic the call came from; several (the same screenshot
+    sent to two topics) or none means the call cannot be placed, and the caller must not guess.
+    """
+    want = _call_args(dict(args))
+    sessions: list[str] = []
+    for sid, raw in rows:
+        try:
+            event = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(event, Mapping):
+            continue
+        if any(call == want for call in _tool_calls(event, tool)) and sid not in sessions:
+            sessions.append(sid)
+    return sessions

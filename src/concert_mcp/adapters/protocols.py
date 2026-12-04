@@ -166,6 +166,10 @@ class LiveContext(Protocol):
 
     def recent_text(self, now_s: float, session_id: str | None) -> str: ...
 
+    def call_route(
+        self, now_s: float, tool: str, args: Mapping[str, object]
+    ) -> tuple[str | None, dict[str, Any] | None]: ...
+
 
 class StateStore(Protocol):
     def read_json(self, path: Path, default: T) -> T: ...

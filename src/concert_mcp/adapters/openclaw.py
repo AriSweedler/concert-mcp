@@ -12,14 +12,14 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from concert_mcp.adapters.protocols import Clock
 from concert_mcp.config import Settings
 from concert_mcp.log import kv, log_debug
 from concert_mcp.proc import Runner, run
-from concert_mcp.text.routes import ChatTarget, pick_live_route, user_texts
+from concert_mcp.text.routes import ChatTarget, call_sessions, pick_live_route, user_texts
 
 SEND_TRIES = 3
 SEND_RETRY_SLEEP_S = 4
@@ -133,15 +133,51 @@ class OpenClawContext:
         cutoff_ms = (now_s - self._settings.context_window_s) * 1000
         return pick_live_route(rows, cutoff_ms)
 
+    def call_route(
+        self, now_s: float, tool: str, args: Mapping[str, object]
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """(session_id, route) of the one session whose transcript holds this call; (None, None) when no session or
+        several do, or on any error.
+
+        OpenClaw commits the assistant message carrying the tool call before it calls the server, so the call being
+        served is already in the store; the arguments tie it to its topic, where "who spoke last" would not.
+        """
+        cutoff_ms = int((now_s - self._settings.context_window_s) * 1000)
+        try:
+            con = self._connect()
+            try:
+                rows = con.execute(
+                    "select session_id, event_json from transcript_events "
+                    "where created_at > ? and event_json is not null and event_json like ?",
+                    (cutoff_ms, f"%{tool}%"),
+                ).fetchall()
+                sessions = call_sessions(rows, tool, args)
+                if len(sessions) != 1:
+                    log_debug("call not placed in one session " + kv(tool=tool, sessions=len(sessions)))
+                    return None, None
+                node = con.execute(
+                    "select entry_json from session_nodes where current_session_id = ?", (sessions[0],)
+                ).fetchone()
+            finally:
+                con.close()
+            entry = json.loads(node[0]) if node else {}
+        except Exception:
+            return None, None
+        route = (entry.get("delivery") or {}).get("route") if isinstance(entry, Mapping) else None
+        return sessions[0], dict(route) if isinstance(route, Mapping) and route.get("channel") else None
+
     def recent_text(self, now_s: float, session_id: str | None) -> str:
-        """Fresh OCR text plus the user's recent messages (the given session's only, when one is given)."""
+        """The user's recent messages: the given session's only, when one is given; otherwise every session's, after
+        the fresh OCR text (one file for the whole gateway, so it is read only when no session is known: a known
+        session's transcript already holds its own screenshot's text)."""
         parts: list[str] = []
         cutoff = now_s - self._settings.context_window_s
-        try:
-            if self._settings.ocr_last.stat().st_mtime > cutoff:
-                parts.append(self._settings.ocr_last.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            pass
+        if session_id is None:
+            try:
+                if self._settings.ocr_last.stat().st_mtime > cutoff:
+                    parts.append(self._settings.ocr_last.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
         try:
             con = self._connect()
             try:
@@ -193,3 +229,38 @@ class NullContext:
     def recent_text(self, now_s: float, session_id: str | None) -> str:
         """Always ''."""
         return ""
+
+    def call_route(
+        self, now_s: float, tool: str, args: Mapping[str, object]
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """Always (None, None)."""
+        return None, None
+
+
+class BoundContext:
+    """The context of one tool call: the session the call came from, fixed for the whole call.
+
+    Every flow asks `live_route` for its topic; bound, the answer is the call's own session (or none), never the
+    session that spoke last, so two topics working at once each see only themselves.
+    """
+
+    def __init__(self, session_id: str | None, route: Mapping[str, Any] | None, inner: Any) -> None:
+        self._session_id = session_id if route is not None else None
+        self._route = dict(route) if route is not None else None
+        self._inner = inner
+
+    def live_route(self, now_s: float) -> tuple[str | None, dict[str, Any] | None]:
+        """The bound (session_id, route); (None, None) when the call was not placed."""
+        return (self._session_id, dict(self._route)) if self._route is not None else (None, None)
+
+    def recent_text(self, now_s: float, session_id: str | None) -> str:
+        """The bound session's recent text; '' when the call was not placed (another topic's text is never read)."""
+        if self._session_id is None:
+            return ""
+        return str(self._inner.recent_text(now_s, self._session_id))
+
+    def call_route(
+        self, now_s: float, tool: str, args: Mapping[str, object]
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """The bound pair: a call inside a call belongs to the same topic."""
+        return self.live_route(now_s)

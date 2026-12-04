@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from zoneinfo import ZoneInfo
 
@@ -127,6 +128,13 @@ class Services:
     @gemini.setter
     def gemini(self, value: GroundedModel | None) -> None:
         self._gemini = value
+
+    def with_context(self, context: LiveContext) -> Services:
+        """A shallow copy that answers with another live context: one tool call's own topic, while the shared
+        bundle (the server keeps one for every call) stays as it was."""
+        bound = copy.copy(self)
+        bound.context = context
+        return bound
 
     @property
     def tz(self) -> ZoneInfo:

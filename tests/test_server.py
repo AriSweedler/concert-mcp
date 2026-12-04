@@ -262,3 +262,51 @@ def test_a_capture_that_fails_never_costs_the_reply(
     text = concert_add(artist="Zed Fox", start="2026-11-14 20:30", venue="The Quarry", source_text=ticket_text)
     assert "Google Calendar refused" in text
     assert _kept(settings) == []
+
+
+# ---------- each call runs in its own topic ----------
+
+KIP_TEXT = "KIP MOON\nThe Quarry, San Francisco\nFri Dec 4 2026\nShow 8:00 PM\n"
+
+
+def _topic(route: dict[str, Any], thread: int) -> dict[str, Any]:
+    return {**route, "target": {"to": f"telegram:-1001234567890:topic:{thread}"}, "thread": {"id": thread}}
+
+
+def test_two_topics_at_once_each_add_stays_in_its_own_topic(
+    settings: Settings, now: datetime, forum_route: dict[str, Any], ticket_text: str
+) -> None:
+    # Topic 7 spoke last (the live route); the Zed Fox call came from topic 11, the Kip Moon call from topic 7.
+    svc = make_services(settings, now, route=forum_route, text="")
+    svc.context.routes_by_call = {
+        ticket_text: ("s_a", _topic(forum_route, 11)),
+        KIP_TEXT: ("s1", _topic(forum_route, 7)),
+    }
+    build_server(svc)
+    concert_add(artist="Kip Moon", start="2026-12-04 20:00", venue="The Quarry", source_text=KIP_TEXT)
+    text = concert_add(artist="Zed Fox", start="2026-11-14 20:30", venue="The Quarry", source_text=ticket_text)
+
+    topics = svc.state.read_json(settings.topics_file, {})
+    assert sorted(topics) == ["-1001234567890:11", "-1001234567890:7"]
+    assert topics["-1001234567890:11"]["summary"] != topics["-1001234567890:7"]["summary"]
+    assert topics["-1001234567890:11"]["event_id"] != topics["-1001234567890:7"]["event_id"]
+    assert [ins["summary"] for ins in svc.calendar.inserted][-2:] == ["Kip Moon", "Zed Fox"]
+    assert [r[1] for r in svc.chat.renamed] == ["7", "11"]
+    assert [t.thread for t, _ in svc.chat.sent] == ["7", "11"]
+    assert text.startswith("NO_REPLY")  # the reply went to topic 11 itself
+    assert "Zed Fox" in svc.chat.sent[-1][1]
+
+
+def test_a_call_no_session_holds_runs_with_no_topic(
+    settings: Settings, now: datetime, forum_route: dict[str, Any], ticket_text: str
+) -> None:
+    svc = make_services(settings, now, route=forum_route, text=KIP_TEXT)
+    svc.context.routes_by_call = {}
+    build_server(svc)
+    text = concert_add(artist="Zed Fox", start="2026-11-14 20:30", venue="The Quarry", source_text=ticket_text)
+    assert len(svc.calendar.inserted) == 1
+    assert svc.state.read_json(settings.topics_file, {}) == {}
+    assert svc.chat.renamed == [] and svc.chat.sent == []
+    assert text.endswith("NOT SENT: no live chat (CLI run)")
+    # The live topic's text (another topic's ticket) never reached the flow.
+    assert ("recent_text", {"now_s": now.timestamp(), "session_id": "s1"}) not in svc.context.calls
