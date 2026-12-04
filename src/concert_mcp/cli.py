@@ -31,6 +31,7 @@ from concert_mcp.flows.partiful import login_outcome, tickets_outcome
 from concert_mcp.flows.records import concerts_outcome
 from concert_mcp.flows.services import Services
 from concert_mcp.flows.setlist_playlist import setlist_playlist_outcome
+from concert_mcp.flows.show_delete import delete_show
 from concert_mcp.flows.teaser import make_teaser, teaser_outcome
 from concert_mcp.flows.upcoming import upcoming_outcome
 from concert_mcp.flows.venues import refresh_venue, venues_outcome
@@ -179,6 +180,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--topic", default="", help="the Telegram topic that owns the show, <chat>:<thread>; empty is the live one"
     )
+
+    p = add("delete-show", "list one show's event, playlists, Partiful and to-do; with --yes, delete them (/delete)")
+    p.add_argument("--topic", default="", help="the Telegram topic that owns the show, <chat>:<thread>")
+    p.add_argument("--id", default="", help="the show's calendar event id")
+    p.add_argument("--artist", default="", help="headliner, with --date")
+    p.add_argument("--date", default="", help="concert date, YYYY-MM-DD, with --artist")
+    p.add_argument("--yes", action="store_true", help="delete what the last listing for this show named")
 
     add("concerts", "every recorded concert and where each of its expressions stands (calendar, playlists, Partiful)")
     add("upcoming", "mail the owner every upcoming concert: Partiful links, else the calendar link (/upcoming)")
@@ -411,6 +419,24 @@ def _cmd_tickets(args: argparse.Namespace, settings: Settings) -> int:
 def _cmd_concerts(args: argparse.Namespace, settings: Settings) -> int:
     svc = services.build_services(settings)
     outcome, delivery, text = run_tool(lambda: concerts_outcome(svc), svc, send=False)
+    return emit(outcome, delivery, text, json_mode=args.json_mode)
+
+
+def _cmd_delete_show(args: argparse.Namespace, settings: Settings) -> int:
+    svc = services.build_services(settings)
+    outcome, delivery, text = run_tool(
+        lambda: delete_show(
+            svc,
+            topic=args.topic,
+            event_id=args.id,
+            artist=args.artist,
+            date=args.date,
+            confirm=args.yes,
+            dry_run=args.dry_run,
+        ),
+        svc,
+        send=False,
+    )
     return emit(outcome, delivery, text, json_mode=args.json_mode)
 
 
@@ -670,6 +696,8 @@ def _dispatch(argv: list[str], stdin: TextIO) -> int:
         return _cmd_concerts(args, settings)
     if command == "upcoming":
         return _cmd_upcoming(args, settings)
+    if command == "delete-show":
+        return _cmd_delete_show(args, settings)
     if command == "partiful-login":
         return _cmd_partiful_login(args, settings)
     if command == "try-image":

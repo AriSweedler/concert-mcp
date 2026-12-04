@@ -11,6 +11,7 @@ Precedence: a `CONCERT_MCP_<FIELD>` environment variable wins over the same key,
 | `CONCERT_MCP_SETLISTFM_CREDENTIALS` | `<config_dir>/setlistfm.json` | legacy fallback ~/.config/ari-spotify/setlistfm.json |
 | `CONCERT_MCP_LIKED_CACHE` | `<cache_dir>/liked.json` | legacy fallback ~/.cache/ari-spotify/liked.json |
 | `CONCERT_MCP_CANDIDATES_FILE` | `<state_dir>/delete-candidates.json` | no legacy fallback; a list older than `CONCERT_MCP_CONTEXT_WINDOW_S` is discarded |
+| `CONCERT_MCP_DELETE_PENDING_FILE` | `<state_dir>/delete-pending.json` | the show a `/delete` listed, keyed by topic or event; `/delete yes` acts on it within `CONCERT_MCP_CONTEXT_WINDOW_S` |
 | `CONCERT_MCP_SENT_LOG` | `<state_dir>/last-sent.json` | reply dedupe memory |
 | `CONCERT_MCP_FIX_LOG` | `<state_dir>/fix-log.json` | the retry-loop breaker's memory |
 | `CONCERT_MCP_TOPICS_FILE` | `<state_dir>/topics.json` | which event each Telegram forum topic owns; a repeat `concert_add` in a topic updates that event |

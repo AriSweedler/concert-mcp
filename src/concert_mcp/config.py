@@ -32,6 +32,7 @@ class Settings:
     setlistfm_credentials: Path
     liked_cache: Path
     candidates_file: Path
+    delete_pending_file: Path
     sent_log: Path
     fix_log: Path
     topics_file: Path
@@ -94,6 +95,7 @@ FIELD_DOCS: tuple[tuple[str, str, str], ...] = (
     ("setlistfm_credentials", "<config_dir>/setlistfm.json", "legacy fallback ~/.config/ari-spotify/setlistfm.json"),
     ("liked_cache", "<cache_dir>/liked.json", "legacy fallback ~/.cache/ari-spotify/liked.json"),
     ("candidates_file", "<state_dir>/delete-candidates.json", "no legacy fallback (lists are short-lived)"),
+    ("delete_pending_file", "<state_dir>/delete-pending.json", "a /delete plan waiting for /delete yes"),
     ("sent_log", "<state_dir>/last-sent.json", "reply dedupe memory"),
     ("fix_log", "<state_dir>/fix-log.json", "the retry-loop breaker's memory"),
     ("topics_file", "<state_dir>/topics.json", "which event each Telegram topic owns"),
@@ -342,6 +344,7 @@ def load_settings(env: Mapping[str, str] | None = None, home: Path | None = None
         setlistfm_credentials=effective["setlistfm_credentials"],
         liked_cache=effective["liked_cache"],
         candidates_file=path_of("candidates_file", state_dir / "delete-candidates.json"),
+        delete_pending_file=path_of("delete_pending_file", state_dir / "delete-pending.json"),
         sent_log=path_of("sent_log", state_dir / "last-sent.json"),
         fix_log=path_of("fix_log", state_dir / "fix-log.json"),
         topics_file=path_of("topics_file", state_dir / "topics.json"),

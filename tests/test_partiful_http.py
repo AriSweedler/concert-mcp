@@ -165,6 +165,10 @@ def test_callables(client: PartifulClient, fake: FakeUrlopen, state: MemoryState
         client.create_event({"title": "T"})
     assert "no event id in the answer" in e.value.error
 
+    fake.add("POST", f"{API}/deleteEvent", result(None))
+    client.delete_event("ev1")
+    assert body_of(fake.requests[-1]) == {"data": {"params": {"eventId": "ev1"}}}
+
     fake.add("POST", f"{API}/setEventLocation", result({}))
     client.set_location("ev1", {"type": "freeform", "value": "The Quarry"})
     assert body_of(fake.requests[-1])["data"]["params"] == {

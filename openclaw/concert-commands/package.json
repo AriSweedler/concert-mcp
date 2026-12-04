@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "The /tickets, /setlist and /upcoming chat commands: straight to concert-mcp, with no model turn.",
+  "description": "The /tickets, /setlist, /upcoming and /delete chat commands: straight to concert-mcp, no model turn.",
   "scripts": {
     "test": "node --test"
   },

@@ -449,6 +449,7 @@ class FakePartiful:
         self.calls: list[str] = []
         self.sent: list[str] = []
         self.events: list[dict[str, Any]] = []
+        self.deleted: list[str] = []
         self.queries: list[str] = []
         self.locations: list[tuple[str, dict[str, Any]]] = []
         self.uploads: list[tuple[bytes, str]] = []
@@ -485,6 +486,10 @@ class FakePartiful:
         self._record("create_event")
         self.events.append(dict(event))
         return f"pf{len(self.events)}"
+
+    def delete_event(self, event_id: str) -> None:
+        self._record("delete_event")
+        self.deleted.append(event_id)
 
     def find_place(self, query: str) -> dict[str, Any] | None:
         self._record("find_place")

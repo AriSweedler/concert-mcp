@@ -24,7 +24,9 @@ REMOVED_GOLDEN = (
     "• **When:** Sat Nov 14, 8:30 PM – 10:30 PM PST\n"
     "• **Where:** The Quarry, San Francisco"
 )
-TEASER_ROW = f'• **Teaser:** [playlist]({TEASER_URL}) left in place; say "delete the teaser playlist" to remove it'
+TEASER_ROW = (
+    f"• **Teaser:** [playlist]({TEASER_URL}) left in place; /delete in the show's topic removes it and its Partiful too"
+)
 TWO_GOLDEN = (
     "I found 2 events like **Zed Fox**. Reply with the number to delete:\n"
     "1. **Zed Fox** on Concerts: Sat Nov 14, 8:30 PM – 10:30 PM PST, The Quarry, San Francisco\n"
@@ -187,6 +189,15 @@ class TestDryRun:
         assert svc.calendar.deleted == []
         assert out.data["deleted"] is False
         assert out.to_json()["dryRun"] is True
+
+    def test_dry_run_by_id_reads_the_event_through_the_real_concerts_calendar(self, svc):
+        # beads-1jwv: with no --calendar, a dry run named the placeholder "<id of Concerts>" and the read failed.
+        e = svc.calendar.seed_event(
+            "cal-concerts", summary="Zed Fox", start=datetime(2026, 11, 14, 20, 30, tzinfo=LA), location=QUARRY
+        )
+        out = delete_event(DeleteRequest(id=e["id"], dry_run=True), svc)
+        assert out.kind is Kind.DRY_RUN and out.reply.startswith("**Would remove from Concerts**")
+        assert svc.calendar.deleted == []
 
     def test_dry_run_with_a_title_looks_without_calling_the_calendar(self, svc):
         seed_zed_fox(svc)

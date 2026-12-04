@@ -325,7 +325,7 @@ def render_removed(c: Candidate, dry: bool) -> str:
     for ln in c.description.splitlines():
         if ln.startswith("Teaser playlist: "):
             url = ln.split(": ", 1)[1]
-            hint = f'[playlist]({url}) left in place; say "delete the teaser playlist" to remove it'
+            hint = f"[playlist]({url}) left in place; /delete in the show's topic removes it and its Partiful too"
             rows.append(bullet("Teaser", hint))
     return head + "\n" + "\n".join(rows)
 

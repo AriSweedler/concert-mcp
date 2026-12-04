@@ -189,7 +189,8 @@ def _delete_event(req: DeleteRequest, svc: Services) -> Outcome:
         return removed_outcome(c, dry)
 
     if req.id:
-        cal_id, cal_name = resolve_calendar(req.calendar or s.concerts_calendar, svc, dry_run=dry)
+        # The real calendar id even in a dry run: the event is read by it (listing calendars is only a read).
+        cal_id, cal_name = resolve_calendar(req.calendar or s.concerts_calendar, svc, dry_run=False)
         e = svc.calendar.get_event(cal_id, req.id)
         c = replace(candidate_from_event(e, cal_id, cal_name, _zone(req, svc)), id=req.id)
         remove(c, svc, dry_run=dry)

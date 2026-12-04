@@ -220,7 +220,7 @@ def test_reply_bullet_is_bold_key_plain_value() -> None:
     assert render_removed(c, dry=True) == (
         "**Would remove from Concerts**\n• **Artist:** Zed Fox\n"
         f"• **When:** {WHEN}\n"
-        f'• **Teaser:** [playlist]({TEASER_URL}) left in place; say "delete the teaser playlist" to remove it'
+        f"• **Teaser:** [playlist]({TEASER_URL}) left in place; /delete in the show's topic removes it and its Partiful too"
     )
 
     # render_candidates_numbering_and_optional_location:

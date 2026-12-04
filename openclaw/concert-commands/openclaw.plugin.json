@@ -1,7 +1,7 @@
 {
   "id": "concert-commands",
   "name": "Concert Commands",
-  "description": "The /tickets, /setlist and /upcoming chat commands: straight to concert-mcp, with no model turn.",
+  "description": "The /tickets, /setlist, /upcoming and /delete chat commands: straight to concert-mcp, no model turn.",
   "version": "0.1.0",
   "categories": [
     "other"
@@ -20,6 +20,10 @@
     },
     {
       "name": "upcoming",
+      "kind": "runtime-slash"
+    },
+    {
+      "name": "delete",
       "kind": "runtime-slash"
     }
   ],

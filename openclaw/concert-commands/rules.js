@@ -4,6 +4,7 @@ export const USAGE = {
   tickets: "Send /tickets <link to the ticket page> in the show's topic.",
   setlist: "Send /setlist <link to the show's setlist.fm page> in the show's topic.",
   upcoming: "Send /upcoming in any chat: I email you every upcoming concert.",
+  delete: "Send /delete in the show's topic to see what would be deleted, then /delete yes to delete it.",
 };
 
 /**
@@ -28,6 +29,16 @@ export function ticketsArgv(command, link, topic) {
 /** The CLI call for a show's setlist.fm page: the setlist playlist, and both links on the event and the invite. */
 export function setlistArgv(command, link, topic) {
   return [...command, "--no-send", "setlist-playlist", `--url=${link}`, `--topic=${topic}`];
+}
+
+/**
+ * The CLI call for `/delete` in a topic: with no argument it lists what the show has, with `yes` it deletes it; any
+ * other argument is null (the caller answers with the usage), so a typo never deletes.
+ */
+export function deleteArgv(command, args, topic) {
+  const word = String(args ?? "").trim().toLowerCase();
+  if (word !== "" && word !== "yes") return null;
+  return [...command, "--no-send", "delete-show", `--topic=${topic}`, ...(word === "yes" ? ["--yes"] : [])];
 }
 
 /** The CLI call for the what's-next email: no show, no topic; the reply says where it went. */

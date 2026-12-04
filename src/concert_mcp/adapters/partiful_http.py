@@ -226,6 +226,11 @@ class PartifulClient:
             raise self._fail("createEvent", 200, "no event id in the answer")
         return event_id
 
+    def delete_event(self, event_id: str) -> None:
+        """Delete an event page the account hosts (`deleteEvent`, as the site's own Delete does); `getEventInfo` on it
+        answers 404 after. Checked on the live service with a private test page, 2026-12-04."""
+        self.call("deleteEvent", {"eventId": event_id})
+
     def find_place(self, query: str) -> dict[str, Any] | None:
         """The first place Partiful's own venue search finds for `query`, with its address; None when it finds none."""
         found = self.call("searchLocationAutocomplete", {"query": query}) or {}

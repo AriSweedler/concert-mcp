@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { replyOf, setlistArgv, ticketsArgv, topicOf, upcomingArgv, USAGE } from "./rules.js";
+import { deleteArgv, replyOf, setlistArgv, ticketsArgv, topicOf, upcomingArgv, USAGE } from "./rules.js";
 
 const LINK = "https://www.ticketweb.com/event/zed-fox/123";
 
@@ -33,6 +33,18 @@ test("the upcoming call needs no show and no topic, and its reply is the sent li
   assert.deepEqual(upcomingArgv(["uv", "run", "concert-mcp"]), ["uv", "run", "concert-mcp", "--no-send", "upcoming"]);
   assert.equal(replyOf("Sent: 3 upcoming shows to fan@example.com\nNOT SENT: delivery disabled\n"), "Sent: 3 upcoming shows to fan@example.com");
   assert.match(USAGE.upcoming, /^Send \/upcoming /);
+});
+
+test("/delete lists, /delete yes deletes, and any other word is the usage", () => {
+  const topic = "-1001234567890:7";
+  assert.deepEqual(deleteArgv(["concert-mcp"], "", topic), ["concert-mcp", "--no-send", "delete-show", `--topic=${topic}`]);
+  assert.deepEqual(deleteArgv(["concert-mcp"], undefined, topic), ["concert-mcp", "--no-send", "delete-show", `--topic=${topic}`]);
+  assert.deepEqual(deleteArgv(["concert-mcp"], " YES ", topic), [
+    "concert-mcp", "--no-send", "delete-show", `--topic=${topic}`, "--yes",
+  ]);
+  assert.equal(deleteArgv(["concert-mcp"], "yes please", topic), null);
+  assert.equal(deleteArgv(["concert-mcp"], "Zed Fox", topic), null);
+  assert.match(USAGE.delete, /^Send \/delete /);
 });
 
 test("the reply is the output without its status line; a FIX or nothing is no reply", () => {
