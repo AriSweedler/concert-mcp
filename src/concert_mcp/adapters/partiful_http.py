@@ -244,11 +244,16 @@ class PartifulClient:
         """Set an event's location (a `structured` Maps place or `freeform` text)."""
         self.call("setEventLocation", {"eventId": event_id, "locationInfo": dict(location_info)})
 
+    def event_info(self, event_id: str) -> dict[str, Any]:
+        """An event page as it is now: its title and its link fields, in page order."""
+        data = self.call("getEventInfo", {"eventId": event_id}) or {}
+        event = data.get("event") or {}
+        fields = event.get("customFields") or []
+        return {"title": str(event.get("title") or ""), "links": [dict(f) for f in fields if isinstance(f, Mapping)]}
+
     def event_links(self, event_id: str) -> list[dict[str, Any]]:
         """The link fields an event's page shows now, in page order."""
-        data = self.call("getEventInfo", {"eventId": event_id}) or {}
-        fields = (data.get("event") or {}).get("customFields") or []
-        return [dict(f) for f in fields if isinstance(f, Mapping)]
+        return list(self.event_info(event_id)["links"])
 
     def set_links(self, event_id: str, fields: Sequence[Mapping[str, Any]]) -> None:
         """Replace an event's link fields. Nothing else on the page changes (checked live, 2026-11-14)."""

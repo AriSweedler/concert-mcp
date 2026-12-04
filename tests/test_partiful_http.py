@@ -254,6 +254,10 @@ def test_link_fields_are_read_and_replaced_as_the_sites_editor_does(client: Part
     assert client.event_links("ev1") == fields
     fake.add("POST", f"{API}/getEventInfo", result(None))
     assert client.event_links("ev1") == []
+    fake.add(
+        "POST", f"{API}/getEventInfo", result({"event": {"title": "Concert: Zed Fox 11/14", "customFields": fields}})
+    )
+    assert client.event_info("ev1") == {"title": "Concert: Zed Fox 11/14", "links": fields}
 
     fake.add("POST", COMMIT, {"writeResults": [{}]})
     client.set_links("ev1", fields)

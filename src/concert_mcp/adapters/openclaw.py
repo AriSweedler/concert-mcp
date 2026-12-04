@@ -194,6 +194,33 @@ class OpenClawContext:
             pass
         return "\n".join(p for p in parts if p)
 
+    def topic_events(self, chat: str, thread: str, since_ms: int) -> list[tuple[int, dict[str, Any]]]:
+        """(created_at_ms, event) of every message of one forum topic's sessions since a time, oldest first; [] on any
+        error. A topic's sessions are the windows keyed `…:group:<chat>:topic:<thread>` (one per conversation reset)."""
+        try:
+            con = self._connect()
+            try:
+                rows = con.execute(
+                    "select e.created_at, e.event_json from transcript_events e "
+                    "join session_windows w on w.session_id = e.session_id "
+                    "where w.session_key like ? and e.created_at >= ? and e.event_json is not null "
+                    "order by e.created_at, e.seq",
+                    (f"%:group:{chat}:topic:{thread}", since_ms),
+                ).fetchall()
+            finally:
+                con.close()
+        except Exception:
+            return []
+        out: list[tuple[int, dict[str, Any]]] = []
+        for at, raw in rows:
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                out.append((int(at), event))
+        return out
+
     def transcript_since(self, since_ms: int) -> list[tuple[str, int, dict[str, Any]]]:
         """(session_id, created_at_ms, event) for every message event since a time, oldest first; [] on any error."""
         try:

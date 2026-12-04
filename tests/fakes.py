@@ -505,6 +505,12 @@ class FakePartiful:
         index = int(event_id.removeprefix("pf")) - 1
         return [dict(f) for f in self.events[index].get("customFields") or []]
 
+    def event_info(self, event_id: str) -> dict[str, Any]:
+        self._record("event_info")
+        index = int(event_id.removeprefix("pf")) - 1
+        event = self.events[index]
+        return {"title": str(event.get("title") or ""), "links": [dict(f) for f in event.get("customFields") or []]}
+
     def set_links(self, event_id: str, fields: Sequence[Mapping[str, Any]]) -> None:
         self._record("set_links")
         index = int(event_id.removeprefix("pf")) - 1

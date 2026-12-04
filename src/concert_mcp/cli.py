@@ -26,6 +26,7 @@ from concert_mcp.flows.concert_add import ALIASES, KNOWN, AddRequest, add_event
 from concert_mcp.flows.deliver import deliver, render_tool_result, run_tool
 from concert_mcp.flows.event_delete import DELETE_ALIASES, DELETE_KNOWN, DeleteRequest, delete_event
 from concert_mcp.flows.healthcheck import run_healthcheck
+from concert_mcp.flows.inspect import inspect_outcome
 from concert_mcp.flows.lineup import lineup_outcome
 from concert_mcp.flows.partiful import login_outcome, tickets_outcome
 from concert_mcp.flows.records import concerts_outcome
@@ -180,6 +181,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--topic", default="", help="the Telegram topic that owns the show, <chat>:<thread>; empty is the live one"
     )
+
+    p = add("inspect", "one show's record, topic, live event and expressions, their mismatches and its transcript")
+    p.add_argument("--topic", default="", help="the Telegram topic that owns the show, <chat>:<thread>")
+    p.add_argument("--id", default="", help="the show's calendar event id")
+    p.add_argument("--artist", default="", help="headliner, with --date")
+    p.add_argument("--date", default="", help="concert date, YYYY-MM-DD, with --artist")
+    p.add_argument("--local", dest="no_network", action="store_true", help="read nothing over the network")
+    p.add_argument("--since", type=float, default=48, help="hours of calls and transcript to show (default 48)")
 
     p = add("delete-show", "list one show's event, playlists, Partiful and to-do; with --yes, delete them (/delete)")
     p.add_argument("--topic", default="", help="the Telegram topic that owns the show, <chat>:<thread>")
@@ -419,6 +428,24 @@ def _cmd_tickets(args: argparse.Namespace, settings: Settings) -> int:
 def _cmd_concerts(args: argparse.Namespace, settings: Settings) -> int:
     svc = services.build_services(settings)
     outcome, delivery, text = run_tool(lambda: concerts_outcome(svc), svc, send=False)
+    return emit(outcome, delivery, text, json_mode=args.json_mode)
+
+
+def _cmd_inspect(args: argparse.Namespace, settings: Settings) -> int:
+    svc = services.build_services(settings)
+    outcome, delivery, text = run_tool(
+        lambda: inspect_outcome(
+            svc,
+            topic=args.topic,
+            event_id=args.id,
+            artist=args.artist,
+            date=args.date,
+            local=args.no_network,
+            since_h=args.since,
+        ),
+        svc,
+        send=False,
+    )
     return emit(outcome, delivery, text, json_mode=args.json_mode)
 
 
@@ -698,6 +725,8 @@ def _dispatch(argv: list[str], stdin: TextIO) -> int:
         return _cmd_upcoming(args, settings)
     if command == "delete-show":
         return _cmd_delete_show(args, settings)
+    if command == "inspect":
+        return _cmd_inspect(args, settings)
     if command == "partiful-login":
         return _cmd_partiful_login(args, settings)
     if command == "try-image":

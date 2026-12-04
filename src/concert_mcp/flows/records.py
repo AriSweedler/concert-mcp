@@ -158,6 +158,11 @@ class CachedCalendar:
         self._directory = directory
         self._clock = clock
 
+    @property
+    def inner(self) -> Calendar:
+        """The wrapped calendar: a read through it leaves the records alone (`concert-mcp inspect` shows the drift)."""
+        return self._inner
+
     def _follow(self, event_id: str, update: Callable[[ConcertRecord, str], ConcertRecord]) -> None:
         """Apply `update` to the event's record, when it has one. Never raises."""
         try:

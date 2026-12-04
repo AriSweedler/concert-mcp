@@ -388,3 +388,41 @@ def test_bound_context_answers_with_its_session_only(settings: Settings, now: da
     assert unplaced.live_route(now_s) == (None, None)
     assert unplaced.recent_text(now_s, "s_b") == ""
     assert NullContext().call_route(now_s, "concert_add", ZED) == (None, None)
+
+
+# --- OpenClawContext.topic_events (concert-mcp inspect) -------------------------------------------------------------
+
+
+def test_topic_events_reads_one_topics_sessions_in_order(settings: Settings, now: datetime) -> None:
+    ctx = OpenClawContext(settings)
+    t = ms(now)
+    assert ctx.topic_events(CHAT, "7", t) == []  # no store: nothing, never an error
+    db = settings.session_db
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db)
+    con.execute("create table session_windows(session_id TEXT, session_key TEXT)")
+    con.execute("create table transcript_events(session_id TEXT, seq INTEGER, created_at INTEGER, event_json TEXT)")
+    con.executemany(
+        "insert into session_windows values (?, ?)",
+        [
+            ("s_old", f"agent:main:telegram:group:{CHAT}:topic:7"),  # an earlier window of the same topic
+            ("s_new", f"agent:main:telegram:group:{CHAT}:topic:7"),
+            ("s_other", f"agent:main:telegram:group:{CHAT}:topic:17"),
+        ],
+    )
+    con.executemany(
+        "insert into transcript_events values (?, ?, ?, ?)",
+        [
+            ("s_new", 1, t - 1000, user_event("second")),
+            ("s_old", 1, t - 2000, user_event("first")),
+            ("s_old", 2, t - 999_999_999, user_event("too old")),
+            ("s_other", 1, t - 500, user_event("another topic")),
+            ("s_new", 2, t - 400, "{not json"),
+            ("s_new", 3, t - 300, "[1, 2]"),
+            ("s_new", 4, t - 200, None),
+        ],
+    )
+    con.commit()
+    con.close()
+    rows = ctx.topic_events(CHAT, "7", t - 10_000)
+    assert [(at, e["message"]["content"]) for at, e in rows] == [(t - 2000, "first"), (t - 1000, "second")]

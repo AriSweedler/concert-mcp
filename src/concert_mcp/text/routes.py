@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from concert_mcp.text.titles import clean_param
@@ -149,3 +150,63 @@ def call_sessions(rows: Iterable[tuple[str, str]], tool: str, args: Mapping[str,
         if any(call == want for call in _tool_calls(event, tool)) and sid not in sessions:
             sessions.append(sid)
     return sessions
+
+
+CONCERT_TOOL_PREFIX = "concert__"
+
+
+def _stamp(at_ms: int) -> str:
+    return datetime.fromtimestamp(at_ms / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _user_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts = []
+    for item in content:
+        if isinstance(item, Mapping) and item.get("type") == "text":
+            parts.append(str(item.get("text") or ""))
+        elif isinstance(item, Mapping) and item.get("type") == "image":
+            parts.append("[image]")
+    return " ".join(p for p in parts if p)
+
+
+def _shown_args(args: Mapping[str, Any]) -> str:
+    """A call's arguments as one line: source_text cut to 200 characters, every value on one line."""
+    shown = {k: (str(v)[:200] if k == "source_text" else v) for k, v in args.items()}
+    return " ".join(json.dumps(shown, ensure_ascii=False).split())
+
+
+def transcript_turns(events: Iterable[tuple[int, Mapping[str, Any]]]) -> list[str]:
+    """One topic's transcript as lines: what the user sent, each concert tool call with its arguments, and the reply
+    each call returned. Other assistant text and other tools are left out: this is the show's evidence trail."""
+    lines: list[str] = []
+    for at, event in events:
+        m = event.get("message") or {}
+        if not isinstance(m, Mapping):
+            continue
+        when = _stamp(at)
+        role = m.get("role")
+        if role == "user":
+            text = " ".join(_user_text(m.get("content")).split())
+            lines.append(f"{when} user: {text[:300]}")
+        elif role == "assistant" and isinstance(m.get("content"), list):
+            for item in m["content"]:
+                if not isinstance(item, Mapping) or item.get("type") != "toolCall":
+                    continue
+                name, args = item.get("name"), item.get("arguments")
+                if name == "tool_call" and isinstance(args, Mapping):
+                    name, args = args.get("id"), args.get("args")
+                if isinstance(name, str) and name.startswith(CONCERT_TOOL_PREFIX) and isinstance(args, Mapping):
+                    lines.append(f"{when} call {name}: {_shown_args(args)}")
+        elif role == "custom" and m.get("customType") == "openclaw.nested-tool.v1":
+            details = m.get("details") or {}
+            name = str(details.get("toolName") or "")
+            if not name.startswith(CONCERT_TOOL_PREFIX):
+                continue
+            content = (details.get("result") or {}).get("content") or []
+            text = " ".join(str(c.get("text") or "") for c in content if isinstance(c, Mapping))
+            lines.append(f"{when} reply {name}: {' / '.join(ln for ln in text.splitlines() if ln.strip())[:300]}")
+    return lines
