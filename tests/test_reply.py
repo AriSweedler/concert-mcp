@@ -396,3 +396,30 @@ def test_the_invite_to_do_lines() -> None:
         "gws-keychain": "the login keychain is locked",
         "gws-missing": "gws did not run",
     }
+
+
+def test_the_same_show_refusal() -> None:
+    body = "• **Artist:** Glass Harbor\n• **When:** Sat Nov 14, 8:30 PM PST\n• **Where:** The Quarry"
+    link = "https://www.google.com/calendar/event?eid=abc"
+    assert reply.render_same_show(
+        calendar="Concerts",
+        title="Glass Harbor",
+        body=body,
+        differs=["title Glass Harbor -> Zed Fox", "when"],
+        html_link=link,
+    ) == (
+        "**Already on Concerts as Glass Harbor** (nothing new created)\n"
+        f"{body}\n"
+        "Differs from what you sent: title Glass Harbor -> Zed Fox; when\n"
+        "To add it as a second show anyway, add it again with another=yes; "
+        "to change this event, add it again from its own topic.\n"
+        f"[Open in Google Calendar]({link})"
+    )
+    assert reply.render_same_show(
+        calendar="Concerts", title="Glass Harbor", body=body, differs=[], html_link=link, refused_calendar="Personal"
+    ) == (
+        "**Already on Concerts as Glass Harbor** (nothing new created)\n"
+        f"{body}\n"
+        "That ticket is the show above; nothing was added to Personal.\n"
+        f"[Open in Google Calendar]({link})"
+    )

@@ -175,8 +175,8 @@ def concert_add(
     another: Annotated[
         Param,
         Field(
-            description='"yes" only when the user asks for a second, separate event in this chat topic. Leave empty '
-            "otherwise: a repeat call in a topic updates the topic's event."
+            description='"yes" only when the user asks for a second, separate show: in this chat topic, at the same '
+            "venue and time, or by the same artist that day. Leave empty otherwise: a repeat updates the topic's event."
         ),
     ] = "",
 ) -> str:

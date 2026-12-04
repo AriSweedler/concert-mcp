@@ -161,6 +161,94 @@ class TestDuplicate:
         assert out.to_json()["duplicate"] is True
 
 
+ORDER_TEXT = "YOUR ORDER #11-22334/NCA IS CONFIRMED\n"
+
+
+class TestSameShow:
+    """The same show is never added twice: by order number, by venue and minute, or by artist and day (beads-nngz)."""
+
+    def test_another_title_at_the_venue_and_minute_is_refused(self, svc, ticket_text):
+        e = svc.calendar.seed_event(
+            "cal-concerts", summary="Glass Harbor", start=datetime(2026, 11, 14, 20, 30, tzinfo=LA), location=VENUE
+        )
+        out = concert(svc, source_text=ticket_text)
+        assert out.kind is Kind.DUPLICATE
+        assert svc.calendar.inserted == [] and svc.calendar.patched == []
+        assert svc.state.read_json(svc.settings.topics_file, {}) == {}
+        assert out.reply.startswith(
+            "**Already on Concerts as Glass Harbor** (nothing new created)\n• **Artist:** Glass Harbor\n"
+            "• **When:** Sat Nov 14, 8:30 PM PST\n• **Where:** The Quarry\n"
+        )
+        assert "\nDiffers from what you sent: title Glass Harbor -> Zed Fox\n" in out.reply
+        assert "\nTo add it as a second show anyway, add it again with another=yes;" in out.reply
+        assert out.reply.endswith(f"[Open in Google Calendar]({event_url(e['id'])})")
+        assert out.data["same_show"] == {
+            "key": "venue+minute",
+            "differs": ["title Glass Harbor -> Zed Fox"],
+            "id": e["id"],
+        }
+
+    def test_the_same_title_in_other_case_is_the_show_as_before(self, svc, ticket_text):
+        e = svc.calendar.seed_event(
+            "cal-concerts", summary="ZED FOX", start=datetime(2026, 11, 14, 20, 30, tzinfo=LA), location=VENUE
+        )
+        out = concert(svc, source_text=ticket_text)
+        assert out.kind is Kind.DUPLICATE
+        assert svc.calendar.inserted == []
+        assert out.reply.startswith("**Already on Concerts** (nothing new created)\n")
+        assert out.data["id"] == e["id"]
+        # An exact repeat registers the topic, as the title guard always did.
+        assert svc.state.read_json(svc.settings.topics_file, {})["-1001234567890:7"]["event_id"] == e["id"]
+
+    def test_another_title_and_day_with_the_same_order_number_is_refused(self, settings, now, ticket_text):
+        svc = services(settings, now, route=None, text="")
+        first = concert(svc, source_text=ticket_text + ORDER_TEXT)
+        assert first.kind is Kind.OK
+        assert "Order: 11-22334" in first.data["description"]
+        out = concert(svc, artist="Glass Harbor", start="2026-11-20 20:00", source_text=ticket_text + ORDER_TEXT)
+        assert out.kind is Kind.DUPLICATE
+        assert len(svc.calendar.inserted) == 1
+        assert out.reply.startswith("**Already on Concerts as Zed Fox** (nothing new created)\n")
+        assert out.data["same_show"]["key"] == "order"
+        assert "title Zed Fox -> Glass Harbor" in out.data["same_show"]["differs"]
+
+    def test_a_plain_event_from_a_ticket_already_added_is_refused(self, settings, now, ticket_text):
+        svc = services(settings, now, route=None, text=ticket_text + ORDER_TEXT)
+        assert concert(svc, source_text="").kind is Kind.OK
+        out = add_plain(title="Glass Harbor", start="2026-11-14 20:30", location="Somewhere", svc=svc)
+        assert out.kind is Kind.DUPLICATE
+        assert [ins["calendar_id"] for ins in svc.calendar.inserted] == ["cal-concerts"]
+        assert out.reply.startswith("**Already on Concerts as Zed Fox** (nothing new created)\n")
+        assert "\nThat ticket is the show above; nothing was added to Personal.\n" in out.reply
+
+    def test_a_plain_event_is_never_refused_by_venue_or_artist(self, settings, now, ticket_text):
+        svc = services(settings, now, route=None, text="")
+        assert concert(svc, source_text=ticket_text).kind is Kind.OK
+        out = add_plain(title="Zed Fox", start="2026-11-14 20:30", location=VENUE, svc=svc)
+        assert out.kind is Kind.OK
+        assert len(svc.calendar.inserted) == 2
+
+    def test_a_show_deleted_by_hand_is_forgotten_and_added_again(self, settings, now, ticket_text):
+        svc = services(settings, now, route=None, text="")
+        first = concert(svc, source_text=ticket_text + ORDER_TEXT)
+        for e in svc.calendar.events["cal-concerts"]:
+            if e["id"] == first.data["id"]:
+                e["status"] = "cancelled"
+        out = concert(svc, artist="Glass Harbor", start="2026-11-20 20:00", source_text=ticket_text + ORDER_TEXT)
+        assert out.kind is Kind.OK, out.reply
+        assert len(svc.calendar.inserted) == 2
+        names = svc.state.names(svc.settings.concerts_dir)
+        assert names == ["2026-11-20-glass-harbor.json"]
+
+    def test_another_yes_adds_past_a_same_show_hit(self, svc, ticket_text):
+        svc.calendar.seed_event(
+            "cal-concerts", summary="Glass Harbor", start=datetime(2026, 11, 14, 20, 30, tzinfo=LA), location=VENUE
+        )
+        out = concert(svc, source_text=ticket_text, another=True)
+        assert out.kind is Kind.OK
+        assert len(svc.calendar.inserted) == 1
+
+
 class TestShowTime:
     def test_start_at_doors_is_corrected_to_the_certain_show_time(self, svc, ticket_text):
         out = concert(svc, start="2026-11-14 19:30", source_text=ticket_text)

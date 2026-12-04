@@ -38,6 +38,8 @@ from concert_mcp.text.records import (
     record_of_event,
     record_rows,
     same_show,
+    same_show_as,
+    show_differs,
 )
 from concert_mcp.text.reply import PARTIFUL_NO_EVENT_REPLY, render_concerts
 from conftest import LA, PAGE, PHONE, SHOW, TICKETS, add_zed_fox, run
@@ -67,6 +69,65 @@ def record(**over: Any) -> ConcertRecord:
 
 
 # ---------- text/records.py ----------
+
+
+def test_same_show_as_and_show_differs() -> None:
+    start = datetime(2026, 11, 14, 20, 30, tzinfo=LA)
+    where = "The Quarry\n1 Main St\nSan Francisco, CA 94100"
+    ordered = record(
+        event_id="evt-order", lines=("Order: 11-22334",), artist="Glass Harbor", start="2026-12-01T20:00:00-08:00"
+    )
+    plain = record(event_id="evt-day")
+    at_venue = {
+        "id": "evt-room",
+        "summary": "Glass Harbor",
+        "start": {"dateTime": start.isoformat()},
+        "location": where,
+    }
+
+    def check(**over: Any):
+        args: dict[str, Any] = dict(
+            artist="Zed Fox",
+            start=start,
+            location="The Quarry, San Francisco",
+            order=None,
+            calendar_id="cal-concerts",
+            events=[],
+            records=[],
+        )
+        args.update(over)
+        return same_show_as(**args)
+
+    # same_show_as_order_first:
+    hit = check(order="11-22334", events=[at_venue], records=[plain, ordered])
+    assert (hit.key, hit.event_id, hit.event) == ("order", "evt-order", None)
+
+    # same_show_as_venue_and_minute_whatever_the_title:
+    hit = check(order="99-00000", events=[at_venue], records=[plain])
+    assert (hit.key, hit.event_id, hit.calendar_id) == ("venue+minute", "evt-room", "cal-concerts")
+    assert hit.event == at_venue
+
+    # same_show_as_artist_and_day_last:
+    hit = check(start=start.replace(hour=21), events=[at_venue], records=[plain])
+    assert (hit.key, hit.event_id) == ("artist+day", "evt-day")
+
+    # same_show_as_none_for_a_new_show_and_skips_cancelled_events_and_other_rooms:
+    assert check(events=[{**at_venue, "status": "cancelled"}], records=[]) is None
+    assert check(events=[{**at_venue, "location": "Cafe Lune, Oakland"}], records=[]) is None
+    assert check(artist="Kip Moon", records=[plain]) is None
+
+    # show_differs_titles_by_case_and_venue_by_name:
+    assert (
+        show_differs({**at_venue, "summary": "ZED FOX"}, summary="Zed Fox", start=start, location="The Quarry, SF")
+        == []
+    )
+    assert show_differs(at_venue, summary="Zed Fox", start=start, location=where) == ["title Glass Harbor -> Zed Fox"]
+    tour = {**at_venue, "summary": "Zed Fox: A Long Tour"}
+    assert show_differs(tour, summary="Zed Fox", start=start.replace(hour=21), location="Cafe Lune") == [
+        "title Zed Fox: A Long Tour -> Zed Fox",
+        "when",
+        "where",
+    ]
 
 
 def test_a_record_is_named_by_day_and_artist_and_survives_json() -> None:

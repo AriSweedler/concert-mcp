@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from concert_mcp.text.credit import CREATED_BY
+from concert_mcp.text.derive import ORDER_PREFIX
 from concert_mcp.text.partiful import (
     DOORS_PREFIX,
     EXPECTED_PREFIX,
@@ -34,7 +35,9 @@ from concert_mcp.text.partiful import (
     ticket_link,
 )
 from concert_mcp.text.reply import event_link
-from concert_mcp.text.venues import venue_name_of
+from concert_mcp.text.titles import normalize_name, strip_concert_prefix
+from concert_mcp.text.topics import changed_fields
+from concert_mcp.text.venues import venue_key, venue_name_of
 
 # The invite to-do is made only for a show more than this many days away, and is due this many days before it.
 TODO_LEAD_DAYS = 30
@@ -53,6 +56,7 @@ FACT_LINES: Mapping[str, str] = {
     "setlist": SETLISTFM_PREFIX,
     "setlist_playlist": SETLIST_PLAYLIST_PREFIX,
     "partiful": PARTIFUL_PREFIX,
+    "order": ORDER_PREFIX,
 }
 
 
@@ -307,6 +311,88 @@ def expressions(record: ConcertRecord, *, now: datetime) -> dict[str, str]:
 def same_show(record: ConcertRecord, artist: str, date: str) -> bool:
     """Whether the record is the show a caller names by artist and day."""
     return record.date == date and artist_slug(record.artist) == artist_slug(artist)
+
+
+# ---------- the same show ----------
+
+SAME_ORDER = "order"
+SAME_VENUE_MINUTE = "venue+minute"
+SAME_ARTIST_DAY = "artist+day"
+
+
+@dataclass(frozen=True)
+class SameShow:
+    """An add that is a show already on the calendar: which rule said so, and the event it names. `event` is the
+    calendar's copy when the hit came from the calendar itself; a record's hit carries only the ids, and its event
+    is read live before anything is decided (Ari may have deleted it by hand)."""
+
+    key: str
+    calendar_id: str
+    event_id: str
+    event: Mapping[str, Any] | None = None
+
+
+def _place(location: str) -> str:
+    return venue_key(venue_name_of(location))
+
+
+def _same_minute(value: str, start: datetime) -> bool:
+    try:
+        return datetime.fromisoformat(value).replace(second=0, microsecond=0) == start.replace(second=0, microsecond=0)
+    except ValueError:
+        return False
+
+
+def same_show_as(
+    *,
+    artist: str,
+    start: datetime,
+    location: str,
+    order: str | None,
+    calendar_id: str,
+    events: Sequence[Mapping[str, Any]],
+    records: Sequence[ConcertRecord],
+) -> SameShow | None:
+    """The show an add already is, by the first of three rules that holds; None when it is a new show.
+
+    1. `order`: a record carries the add's order number (two screenshots of one receipt).
+    2. `venue+minute`: a live event at the add's start minute (`events`, the calendar's listing for that minute)
+       is at the same venue, whatever its title: one room holds one show at a time.
+    3. `artist+day`: a record names the same artist on the same day, whatever its time or venue.
+    The title is never the key: a model can read it wrong, and two titles for one show were the 2026-12-03 duplicates.
+    """
+    if order:
+        for r in records:
+            if facts(r).get("order") == order:
+                return SameShow(SAME_ORDER, r.calendar_id, r.event_id)
+    place = _place(location)
+    if place:
+        for e in events:
+            if e.get("status") == "cancelled" or not e.get("id"):
+                continue
+            if _place(str(e.get("location") or "")) == place and _same_minute(_when(e.get("start")), start):
+                return SameShow(SAME_VENUE_MINUTE, calendar_id, str(e["id"]), e)
+    day = start.date().isoformat()
+    for r in records:
+        if same_show(r, artist, day):
+            return SameShow(SAME_ARTIST_DAY, r.calendar_id, r.event_id)
+    return None
+
+
+def _title_key(title: str) -> str:
+    return normalize_name(strip_concert_prefix(title))
+
+
+def show_differs(event: Mapping[str, Any], *, summary: str, start: datetime, location: str) -> list[str]:
+    """What an add says that the show already on the calendar does not ('title A -> B', 'when', 'where'); empty
+    when the add is the same show as written. Titles compare by case and spacing only ('YOKE LORE' is 'Yoke Lore',
+    'X: A Tour' is not 'X'), and a venue compares by name, not by how its address was written."""
+    out = changed_fields(event, summary=summary, start=start, location=location)
+    if _title_key(str(event.get("summary") or "")) == _title_key(summary):
+        out = [f for f in out if not f.startswith("title")]
+    if _place(str(event.get("location") or "")) == _place(location) and _place(location):
+        out = [f for f in out if f != "where"]
+    return out
 
 
 def record_rows(records: Sequence[ConcertRecord], *, now: datetime) -> list[tuple[ConcertRecord, dict[str, str]]]:

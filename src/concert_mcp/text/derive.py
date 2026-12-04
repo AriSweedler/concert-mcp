@@ -41,6 +41,9 @@ _AMOUNT_RE = re.compile(r"\$\s?(\d[\d,]*(?:\.\d{2})?)")
 # The amount after a bare TOTAL label (not SUBTOTAL), on the same line or the next: what the card was charged.
 _TOTAL_RE = re.compile(r"(?<![a-z])total\b[^\n$]*\n?\s*\$\s?(\d[\d,]*(?:\.\d{2})?)", re.I)
 _OPENERS_LINE_RE = re.compile(r"^\s*(?:with|w/)\s+(?:special guests?\s+|support from\s+)(.+?)\s*$", re.I | re.M)
+# "ORDER #67-45018/NCA" (Ticketmaster), "Order: 46882914" (AXS), "Order #: ABC-123": the receipt's order number, one
+# token on the label's line that stops at "/"; "order/abc123" in a URL and "Order details" are no order number.
+_ORDER_RE = re.compile(r"\border\b[ \t]*(?:#|no\.?|number)?[ \t]*:?[ \t]*#?[ \t]*([a-z0-9][a-z0-9-]*)", re.I)
 _AMPM_RE = re.compile(r"\s*([ap])\.?m\.?", re.I)
 _DOTTED_RE = re.compile(r"(\d)\.(\d)")
 
@@ -63,7 +66,24 @@ def derived_lines(text: str) -> list[str]:
         if amt:
             parts.append("$" + amt)
         lines.append("Purchased: " + ", ".join(parts) + (f" on {plat}" if plat else ""))
+    order = order_number(text)
+    if order:
+        lines.append(ORDER_PREFIX + order)
     return lines
+
+
+ORDER_PREFIX = "Order: "
+
+
+def order_number(text: str) -> str | None:
+    """The receipt's order number ('67-45018' from 'ORDER #67-45018/NCA'); None when the text names none. Two
+    screenshots of one order are one show, whatever a model reads for its artist."""
+    for m in _ORDER_RE.finditer(text):
+        token = m.group(1)
+        # A real order number is long; "Order 2 tickets" is a count.
+        if len(token) >= 4 and any(c.isdigit() for c in token):
+            return token
+    return None
 
 
 def ticket_count(text: str) -> str | None:

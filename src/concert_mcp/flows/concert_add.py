@@ -14,15 +14,22 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from concert_mcp.config import Settings
-from concert_mcp.flows.invite_todo import todo_step
+from concert_mcp.flows.invite_todo import drop_todo, todo_of, todo_step
 from concert_mcp.flows.lineup import add_lineup_to_event
-from concert_mcp.flows.records import remember_concert, remember_setlist_guess
+from concert_mcp.flows.records import all_records, forget_event, remember_concert, remember_setlist_guess
 from concert_mcp.flows.services import Services
 from concert_mcp.flows.setlist_guess import guess_setlist_page
 from concert_mcp.flows.teaser import make_teaser
-from concert_mcp.flows.topics import live_event, make_topic_entry, topic_event, topic_forget, topic_remember
+from concert_mcp.flows.topics import (
+    live_event,
+    make_topic_entry,
+    topic_event,
+    topic_forget,
+    topic_forget_event,
+    topic_remember,
+)
 from concert_mcp.flows.venues import resolve_venue
-from concert_mcp.log import log_warn
+from concert_mcp.log import log_info, log_warn
 from concert_mcp.result import FixInput, Kind, NeedUser, Outcome, ProviderError, crash_outcome, need, outcome_from
 from concert_mcp.text.candidates import duplicate_of, missing_link_lines, patched_description
 from concert_mcp.text.dates import (
@@ -46,10 +53,12 @@ from concert_mcp.text.derive import (
     merge_lines,
     norm_claims,
     openers_from_text,
+    order_number,
 )
 from concert_mcp.text.description import description_of, from_lines
 from concert_mcp.text.naming import topic_name
 from concert_mcp.text.partiful import PARTIFUL_PREFIX, TICKETS_PREFIX, setlist_page, ticket_link_in
+from concert_mcp.text.records import SAME_ORDER, SameShow, same_show_as, show_differs
 from concert_mcp.text.reply import (
     changed_note,
     dropped_note,
@@ -57,6 +66,7 @@ from concert_mcp.text.reply import (
     render_added,
     render_body,
     render_dry_add,
+    render_same_show,
     setlist_guess_note,
     teaser_bullet,
     teaser_line,
@@ -64,7 +74,7 @@ from concert_mcp.text.reply import (
 from concert_mcp.text.routes import chat_target, forum_target
 from concert_mcp.text.titles import split_openers, squash, strip_concert_prefix
 from concert_mcp.text.topics import carry_lines, changed_fields, ordered_lines, topic_key
-from concert_mcp.text.venues import venue_line
+from concert_mcp.text.venues import venue_line, venue_name_of
 
 ALIASES = {
     "artist": "title",
@@ -523,15 +533,29 @@ def _add_event(req: AddRequest, svc: Services) -> Outcome:
                 changed=changed,
             )
 
-    # Duplicate guard: a retried insert must not create a second event.
-    existing = svc.calendar.list_events(cal_id, time_min=p.start, time_max=p.start + timedelta(minutes=1), q=p.title)
+    # Duplicate guard: a retried insert must not create a second event. The listing is every event at the start
+    # minute, not a title search: the same show can carry another title (beads-nngz).
+    existing = svc.calendar.list_events(cal_id, time_min=p.start, time_max=p.start + timedelta(minutes=1))
     e = duplicate_of(existing, p.title)
+    e_cal_id = cal_id
+    if e is None and not req.another:
+        # The same show under other details (another title, another topic, a re-sent receipt): code decides it, by
+        # the order number, the venue and minute, or the artist and day.
+        found = same_show_for(p, location, cal_id, existing, concert=req.concert, svc=svc)
+        if found is not None:
+            same, live = found
+            differs = show_differs(live, summary=p.title, start=p.start, location=location)
+            if differs or not req.concert:
+                return refused_as_same_show(
+                    same, live, differs, common, refused_calendar=None if req.concert else cal_name, svc=svc
+                )
+            e, e_cal_id = live, same.calendar_id
     if e is not None:
         # The event predates the playlist or the setlist page: add the missing link lines to its description.
         missing = missing_link_lines(description_of(e), [t_line])
         if missing:
-            svc.calendar.patch_event(cal_id, e["id"], description=patched_description(description_of(e), missing))
-        return finish(e.get("id"), e.get("htmlLink"), True)
+            svc.calendar.patch_event(e_cal_id, e["id"], description=patched_description(description_of(e), missing))
+        return finish(e.get("id"), e.get("htmlLink"), True, event_cal_id=e_cal_id)
 
     r = svc.calendar.insert_event(
         cal_id,
@@ -543,6 +567,110 @@ def _add_event(req: AddRequest, svc: Services) -> Outcome:
         attendees=p.attendees,
     )
     return finish(r.get("id"), r.get("htmlLink") or "", False)
+
+
+def _live_or_gone(hit: SameShow, svc: Services) -> tuple[Mapping[str, Any] | None, bool]:
+    """(event, gone) for a record's hit: the live event; (None, True) when Ari deleted it by hand (the calendar
+    answers `cancelled`); (None, False) when the calendar could not be read, which proves nothing."""
+    try:
+        event = svc.calendar.get_event(hit.calendar_id, hit.event_id)
+    except ProviderError as e:
+        log_warn(f"same-show check could not read the event | error='{str(e.error)[:200]}'")
+        return None, False
+    if event.get("status") == "cancelled" or not event.get("id"):
+        return None, True
+    return event, False
+
+
+def _forget_deleted(event_id: str, svc: Services) -> None:
+    """What a hand-deleted event leaves behind: its record, its topic entry, its open to-do."""
+    todo = todo_of(event_id, svc)  # read first: forgetting the record forgets the to-do's id
+    forget_event(event_id, svc.state, svc.settings.concerts_dir)
+    topic_forget_event(event_id, svc)
+    drop_todo(todo, svc)
+    log_info(f"forgot a show deleted by hand | event='{event_id}'")
+
+
+def same_show_for(
+    p: PreparedEvent,
+    location: str,
+    cal_id: str,
+    existing: Sequence[Mapping[str, Any]],
+    *,
+    concert: bool,
+    svc: Services,
+) -> tuple[SameShow, Mapping[str, Any]] | None:
+    """(hit, live event) when the add is a show already on the calendar; None for a new show.
+
+    A concert is checked by all three rules (`same_show_as`); a plain event only by the order number, the one rule
+    that proves a ticket is a concert already added. A record whose event is gone is cleaned up and passed over.
+    """
+    try:
+        records = [r for _path, r in all_records(svc.state, svc.settings.concerts_dir)]
+    except Exception as e:  # noqa: BLE001 - an unreadable cache is an empty cache
+        log_warn(f"concert records not read | error='{type(e).__name__}: {str(e)[:200]}'")
+        records = []
+    order = order_number(p.raw_source)
+    events = existing if concert else []
+    while True:
+        hit = same_show_as(
+            artist=p.title,
+            start=p.start,
+            location=location if concert else "",
+            order=order,
+            calendar_id=cal_id,
+            events=events,
+            records=records,
+        )
+        if hit is None or (not concert and hit.key != SAME_ORDER):
+            return None
+        if hit.event is not None:
+            return hit, hit.event
+        live, gone = _live_or_gone(hit, svc)
+        if live is not None:
+            return hit, live
+        if gone:
+            _forget_deleted(hit.event_id, svc)
+        records = [r for r in records if r.event_id != hit.event_id]
+
+
+def refused_as_same_show(
+    same: SameShow,
+    live: Mapping[str, Any],
+    differs: Sequence[str],
+    common: Mapping[str, Any],
+    *,
+    refused_calendar: str | None,
+    svc: Services,
+) -> Outcome:
+    """Nothing created, nothing patched, no topic registered: the reply names the event that is there."""
+    title = str(live.get("summary") or "")
+    start = _when(live.get("start"))
+    try:
+        when = fmt_start(datetime.fromisoformat(start).astimezone(svc.tz)) if "T" in start else start
+    except ValueError:
+        when = start
+    where = venue_name_of(str(live.get("location") or ""))
+    calendar = svc.settings.concerts_calendar
+    reply = render_same_show(
+        calendar=calendar,
+        title=title,
+        body=render_body(title, when, where, [], []),
+        differs=differs,
+        html_link=live.get("htmlLink"),
+        refused_calendar=refused_calendar,
+    )
+    data = {
+        **common,
+        "id": same.event_id,
+        "htmlLink": live.get("htmlLink"),
+        "same_show": {"key": same.key, "differs": list(differs), "id": same.event_id},
+    }
+    return Outcome(Kind.DUPLICATE, reply=reply, data=data)
+
+
+def _when(value: object) -> str:
+    return str(value.get("dateTime") or value.get("date") or "") if isinstance(value, Mapping) else ""
 
 
 def _note_lines(notes: str) -> tuple[str, ...]:

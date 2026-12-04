@@ -140,6 +140,33 @@ def render_added(
     return f"{head}\n{body}{_notes(notes)}\n[Open in Google Calendar]({event_link(html_link)})"
 
 
+SAME_SHOW_FORCE = (
+    "To add it as a second show anyway, add it again with another=yes; "
+    "to change this event, add it again from its own topic."
+)
+
+
+def render_same_show(
+    *,
+    calendar: str,
+    title: str,
+    body: str,
+    differs: Sequence[str],
+    html_link: str | None,
+    refused_calendar: str | None = None,
+) -> str:
+    """An add refused because the show is already on the calendar under other details: the event that is there
+    (its own title, time and place, not the add's), what the add said differently, and the way past it. With
+    `refused_calendar` the add was a plain event the ticket shows to be that concert."""
+    head = f"**Already on {calendar} as {title}** (nothing new created)"
+    notes = [f"Differs from what you sent: {'; '.join(differs)}"] if differs else []
+    if refused_calendar:
+        notes.append(f"That ticket is the show above; nothing was added to {refused_calendar}.")
+    else:
+        notes.append(SAME_SHOW_FORCE)
+    return f"{head}\n{body}{_notes(notes)}\n[Open in Google Calendar]({event_link(html_link)})"
+
+
 def render_dry_add(calendar: str, body: str, notes: Sequence[str]) -> str:
     """'**Would add to X**' + body + notes."""
     return f"**Would add to {calendar}**\n{body}{_notes(notes)}"

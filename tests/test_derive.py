@@ -13,6 +13,7 @@ from concert_mcp.text.derive import (
     merge_lines,
     norm_claims,
     openers_from_text,
+    order_number,
     verify_line,
 )
 
@@ -229,3 +230,26 @@ def test_merge_lines_derived_beats_caller(ticket_text: str, source_norm: str) ->
 
 
 # ---- coerce_description / check_attendees ----------------------------------------------------------------------------
+
+
+# ---- order_number ----------------------------------------------------------------------------------------------------
+
+
+def test_order_number(ticket_text: str) -> None:
+    # order_number_reads_the_receipt_forms:
+    assert order_number("YOUR ORDER #11-22334/NCA IS CONFIRMED") == "11-22334"
+    assert order_number("Order: 55667788\nYou will soon receive an email") == "55667788"
+    assert order_number("Order #: ABC-123") == "ABC-123"
+
+    # order_number_is_none_for_a_url_a_label_and_a_count:
+    assert order_number(ticket_text) is None  # "Ticketweb order https://www.ticketweb.com/order/abc123"
+    assert order_number("ORDER SUMMARY\nOrder details emailed to you") is None
+    assert order_number("Order 2 tickets") is None
+    assert order_number("") is None
+
+    # derived_lines_carry_the_order_number_last:
+    assert derived_lines(ticket_text + "YOUR ORDER #11-22334/NCA\n") == [
+        "Doors: 7:30 PM",
+        "Purchased: 2 tickets, $42.00 on Ticketweb",
+        "Order: 11-22334",
+    ]
