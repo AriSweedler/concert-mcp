@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from concert_mcp.text.credit import CREATED_BY
 from concert_mcp.text.venues import venue_key
@@ -84,10 +85,66 @@ class InviteResult:
 
 
 def ticket_link(value: str) -> str | None:
-    """The first http(s) URL in a value given as the ticket link ('https://…', 'tickets: https://…'); None when it
-    holds none. Punctuation a sentence leaves behind the URL is dropped."""
+    """The first http(s) URL in a value given as the ticket link ('https://…', 'tickets: https://…'), with its
+    tracking parameters dropped (`clean_link`); None when it holds none. Punctuation a sentence leaves behind the URL
+    is dropped."""
     found = _URL_RE.search(value)
-    return found.group(0).rstrip(".,;)") if found else None
+    return clean_link(found.group(0).rstrip(".,;)")) if found else None
+
+
+# Sellers whose event page is named by its path alone (`/event/<id>`, `/event/<slug>/<id>`): every query parameter on
+# their links is tracking, so the whole query goes. A seller joins when a real link shows its page needs no query.
+BARE_EVENT_HOSTS = ("ticketmaster.com", "livenation.com", "ticketweb.com")
+# On any other host, the parameters dropped by name: the click ids and utm_* every link cleaner drops, and Salesforce
+# Marketing Cloud's sfmc_sub and ac_link, read off a venue newsletter's link (2026-12-03).
+TRACKING_PARAMS = frozenset(
+    {
+        "fbclid",
+        "gclid",
+        "gbraid",
+        "wbraid",
+        "dclid",
+        "msclkid",
+        "mc_cid",
+        "mc_eid",
+        "igshid",
+        "_ga",
+        "_gl",
+        "_hsenc",
+        "_hsmi",
+        "ac_link",
+        "sfmc_sub",
+        "camefrom",
+        "aff",
+        "affiliate",
+    }
+)
+# Marketing Cloud's short companions; a one-letter name alone could be the page's own, so they go only with sfmc_sub.
+SFMC_COMPANIONS = frozenset({"j", "l", "u", "mid", "jb"})
+
+
+def _bare_host(host: str) -> bool:
+    host = host.lower()
+    return any(host == h or host.endswith("." + h) for h in BARE_EVENT_HOSTS)
+
+
+def clean_link(url: str) -> str:
+    """The URL without its tracking parameters: the whole query on a seller whose page needs none, else each
+    tracking parameter by name, the rest kept as written and in order. The path and the fragment are untouched."""
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    if _bare_host(parts.hostname or ""):
+        return urlunsplit(parts._replace(query=""))
+    pairs = parts.query.split("&")
+    names = [unquote_plus(p.split("=", 1)[0]).lower() for p in pairs]
+    sfmc = "sfmc_sub" in names
+    kept = [
+        p
+        for p, name in zip(pairs, names, strict=True)
+        if p and name not in TRACKING_PARAMS and not name.startswith("utm_") and not (sfmc and name in SFMC_COMPANIONS)
+    ]
+    return urlunsplit(parts._replace(query="&".join(kept)))
 
 
 def ticket_link_in(text: str) -> str | None:

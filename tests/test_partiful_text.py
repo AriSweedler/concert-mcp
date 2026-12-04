@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from concert_mcp.text.partiful import (
     CREATED_BY,
     InviteResult,
+    clean_link,
     event_id_of,
     event_payload,
     freeform_location,
@@ -61,6 +62,42 @@ def test_the_ticket_link_is_found_by_rule() -> None:
     # Another address in the ticket's own text is not where a friend buys a ticket.
     assert ticket_link_in("Ticketweb order https://www.ticketweb.com/order/abc123") is None
     assert ticket_link_in(f"get tickets: {TICKETS}") is None
+
+
+TRACKED = (
+    "https://www.ticketmaster.com/zed-fox-the-quarry-11-14-2026/event/1C00FFFF?ac_link=a&j=1&sfmc_sub=2&l=3&u=4"
+    "&mid=5&jb=6&utm_source=CRM&utm_medium=x&utm_campaign=y&utm_term=z&utm_content=0"
+)
+CLEAN = "https://www.ticketmaster.com/zed-fox-the-quarry-11-14-2026/event/1C00FFFF"
+
+
+def test_clean_link() -> None:
+    # clean_link_a_seller_whose_page_needs_no_query_loses_it_all:
+    assert clean_link(TRACKED) == CLEAN
+    assert clean_link("https://concerts.livenation.com/event/abc123?camefrom=x&brand=y") == (
+        "https://concerts.livenation.com/event/abc123"
+    )
+
+    # clean_link_another_host_loses_trackers_by_name_and_keeps_the_rest_in_order:
+    assert clean_link("https://tickets.example/show?eventId=123&utm_source=x&fbclid=y&seat=GA") == (
+        "https://tickets.example/show?eventId=123&seat=GA"
+    )
+    assert clean_link("https://tickets.example/show?u=9&sfmc_sub=1&eventId=123&jb=2") == (
+        "https://tickets.example/show?eventId=123"
+    )
+    assert clean_link("https://tickets.example/show?u=9") == "https://tickets.example/show?u=9"  # u alone is the page's
+    assert clean_link("https://tickets.example/show?utm_source=x") == "https://tickets.example/show"
+
+    # clean_link_leaves_a_url_without_query_and_a_fragment_alone:
+    assert clean_link(TICKETS) == TICKETS
+    assert (
+        clean_link("https://tickets.example/show?eventId=1&gclid=z#seats")
+        == "https://tickets.example/show?eventId=1#seats"
+    )
+
+    # ticket_link_and_ticket_link_in_store_the_clean_link:
+    assert ticket_link(f"tickets: {TRACKED}.") == CLEAN
+    assert ticket_link_in(f"ZED FOX\ntickets: {TRACKED}\n") == CLEAN
 
 
 def test_lines_times_and_the_title() -> None:
