@@ -1,15 +1,17 @@
-"""GwsCalendar and GwsTasks on a FakeRunner: the legacy argv, the keychain guard, and every failure mapped to a
-ProviderError."""
+"""GwsCalendar, GwsTasks and GwsGmail on a FakeRunner: the legacy argv, the keychain guard, and every failure mapped
+to a ProviderError."""
 
 from __future__ import annotations
 
+import base64
+import email
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from concert_mcp.adapters.gws import GwsCalendar, GwsTasks
+from concert_mcp.adapters.gws import GwsCalendar, GwsGmail, GwsTasks
 from concert_mcp.config import Settings
 from concert_mcp.result import ProviderError
 from fakes import FakeRunner
@@ -307,3 +309,43 @@ def test_tasks_delete_runs_in_a_temp_cwd_that_is_removed(settings: Settings) -> 
         '{"tasklist": "@default", "task": "task1"}',
     ]
     assert seen["cwd"].name.startswith("concert-mcp-gws-") and not seen["cwd"].exists()
+
+
+# --- GwsGmail ------------------------------------------------------------------------------------------------------
+
+
+def gmail(settings: Settings, runner: FakeRunner) -> GwsGmail:
+    settings.gws_key_file.write_text("k", encoding="utf-8")
+    return GwsGmail(settings, runner, platform="linux", environ={"PATH": "/usr/bin", "HOME": "/nonexistent"})
+
+
+def test_gmail_profile_and_send_have_the_exact_argv_and_message(settings: Settings) -> None:
+    runner = FakeRunner({(settings.gws_bin,): (0, json.dumps({"emailAddress": "fan@example.com"}), "")})
+    api = gmail(settings, runner)
+    assert api.profile_address() == "fan@example.com"
+    runner.add((settings.gws_bin,), (0, json.dumps({"id": "m1", "threadId": "t1"}), ""))
+    assert api.send(to="fan@example.com", subject="What's next: 1 concert", html="<p>Zed Fox ✓</p>") == "m1"
+    first, second = [list(c[0]) for c in gws_calls(runner, settings)]
+    assert first[1:] == ["gmail", "users", "getProfile", "--params", '{"userId": "me"}']
+    assert second[1:6] == ["gmail", "users", "messages", "send", "--params"]
+    assert second[6] == '{"userId": "me"}' and second[7] == "--json"
+    raw = json.loads(second[8])["raw"]
+    assert "=" not in raw  # base64url without padding, as Gmail's API takes it
+    msg = email.message_from_bytes(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    assert (msg["To"], msg["Subject"], msg.get_content_type()) == (
+        "fan@example.com",
+        "What's next: 1 concert",
+        "text/html",
+    )
+    assert msg.get_payload(decode=True).decode("utf-8") == "<p>Zed Fox ✓</p>\n"
+
+
+def test_gmail_answers_without_an_address_or_an_id_are_unreadable(settings: Settings) -> None:
+    runner = FakeRunner({(settings.gws_bin,): (0, json.dumps({}), "")})
+    api = gmail(settings, runner)
+    with pytest.raises(ProviderError) as e:
+        api.profile_address()
+    assert e.value.provider == "gws-nojson"
+    with pytest.raises(ProviderError) as e:
+        api.send(to="fan@example.com", subject="s", html="h")
+    assert e.value.provider == "gws-nojson"

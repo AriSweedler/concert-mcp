@@ -34,6 +34,7 @@ CHECK_NAMES = (
     "gws-auth",
     "concerts-calendar",
     "tasks-auth",
+    "gmail-auth",
     "spotify-credentials",
     "spotify-auth",
     "liked-cache",
@@ -55,6 +56,7 @@ SKIP_GWS_AUTH_FAILED = "gws-auth failed"
 KEYFILE_FIX = "create the file keyring key: GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND=file gws auth login"
 GWS_AUTH_FIX = "gws auth login"
 TASKS_AUTH_FIX = "gws auth login -s calendar,tasks"
+GMAIL_AUTH_FIX = "gws auth login -s calendar,tasks,gmail"
 SILENT_REPLY_FIX = "openclaw config set agents.defaults.silentReply.group allow"
 # The artist one setlist.fm probe searches for; any well-documented act works, the count is only evidence of auth.
 PROBE_ARTIST = "Radiohead"
@@ -230,6 +232,24 @@ def _check_tasks_auth(ctx: _Ctx) -> Check:
         fix = KEYFILE_FIX if isinstance(e, ProviderError) and e.provider == "gws-keychain" else TASKS_AUTH_FIX
         return Check("tasks-auth", "FAIL", _short(e), "google-calendar", fix)
     return Check("tasks-auth", "PASS", f"found {found.get('title') or ctx.settings.task_list}")
+
+
+def _check_gmail_auth(ctx: _Ctx) -> Check:
+    """Whether gws may use Gmail for the what's-next email: one profile read, no mail sent. PASS names the address
+    the mail goes to."""
+    if not ctx.probe:
+        return Check("gmail-auth", "SKIP", SKIP_PROBE)
+    if ctx.failed("gws-auth"):
+        return Check("gmail-auth", "SKIP", SKIP_GWS_AUTH_FAILED)
+    api = ctx.services().gmail
+    if api is None:
+        return Check("gmail-auth", "SKIP", "no Gmail adapter")
+    try:
+        address = api.profile_address()
+    except Exception as e:  # noqa: BLE001
+        fix = KEYFILE_FIX if isinstance(e, ProviderError) and e.provider == "gws-keychain" else GMAIL_AUTH_FIX
+        return Check("gmail-auth", "FAIL", _short(e), "google-calendar", fix)
+    return Check("gmail-auth", "PASS", address)
 
 
 def _credential_file(name: str, path: Path, keys: Sequence[str], *, legacy: bool, anchor: str, auth_cmd: str) -> Check:
@@ -435,6 +455,7 @@ CHECKS: dict[str, tuple[Callable[[_Ctx], Check], str]] = {
     "gws-auth": (_check_gws_auth, "google-calendar"),
     "concerts-calendar": (_check_concerts_calendar, "google-calendar"),
     "tasks-auth": (_check_tasks_auth, "google-calendar"),
+    "gmail-auth": (_check_gmail_auth, "google-calendar"),
     "spotify-credentials": (_check_spotify_credentials, "spotify"),
     "spotify-auth": (_check_spotify_auth, "spotify"),
     "liked-cache": (_check_liked_cache, "spotify"),

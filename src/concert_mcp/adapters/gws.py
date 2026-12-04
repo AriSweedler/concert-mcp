@@ -7,6 +7,7 @@ The Tasks calls (the invite to-do) share the same runner, environment and keycha
 
 from __future__ import annotations
 
+import base64
 import json as _json
 import os
 import shutil
@@ -14,6 +15,7 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +143,40 @@ class GwsTasks(Gws):
         """gws tasks tasklists get; {} for an answer that is not a list."""
         answer = self.json("tasks", "tasklists", "get", "--params", _json.dumps({"tasklist": task_list}))
         return dict(answer) if isinstance(answer, Mapping) else {}
+
+
+class GwsGmail(Gws):
+    """Gmail through gws: the account's own address, and one HTML message sent (the what's-next email)."""
+
+    def profile_address(self) -> str:
+        """gws gmail users getProfile; ProviderError('gws-nojson') when the answer names no address."""
+        answer = self.json("gmail", "users", "getProfile", "--params", _json.dumps({"userId": "me"}))
+        address = answer.get("emailAddress") if isinstance(answer, Mapping) else None
+        if not address:
+            op = self.settings.operator_name
+            raise ProviderError("gws-nojson", "gws gmail getProfile named no address", provider_reply("gws-nojson", op))
+        return str(address)
+
+    def send(self, *, to: str, subject: str, html: str) -> str:
+        """gws gmail users messages send with the RFC 2822 message base64url-encoded; returns the message id."""
+        raw = mime_message(to=to, subject=subject, html=html)
+        body = {"raw": raw}
+        answer = self.json(
+            "gmail", "users", "messages", "send", "--params", _json.dumps({"userId": "me"}), "--json", _json.dumps(body)
+        )
+        if not isinstance(answer, Mapping) or not answer.get("id"):
+            op = self.settings.operator_name
+            raise ProviderError("gws-nojson", "gws gmail send named no message", provider_reply("gws-nojson", op))
+        return str(answer["id"])
+
+
+def mime_message(*, to: str, subject: str, html: str) -> str:
+    """The message Gmail's API takes: RFC 2822, an HTML body in UTF-8, base64url without padding."""
+    msg = EmailMessage()
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(html, subtype="html", charset="utf-8")
+    return base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii").rstrip("=")
 
 
 class GwsCalendar(Gws):

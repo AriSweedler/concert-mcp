@@ -95,6 +95,7 @@ FAIL  gws-keyfile      missing
 SKIP  gws-auth         pass --probe
 SKIP  concerts-calendar pass --probe
 SKIP  tasks-auth       pass --probe
+SKIP  gmail-auth       pass --probe
 FAIL  spotify-credentials missing
 SKIP  spotify-auth     pass --probe
 SKIP  liked-cache      absent: the first teaser will be slow (~40 s)

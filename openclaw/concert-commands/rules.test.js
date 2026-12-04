@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { replyOf, setlistArgv, ticketsArgv, topicOf, USAGE } from "./rules.js";
+import { replyOf, setlistArgv, ticketsArgv, topicOf, upcomingArgv, USAGE } from "./rules.js";
 
 const LINK = "https://www.ticketweb.com/event/zed-fox/123";
 
@@ -27,6 +27,12 @@ test("the setlist call runs the setlist flow for the topic", () => {
   ]);
   assert.match(USAGE.tickets, /^Send \/tickets /);
   assert.match(USAGE.setlist, /^Send \/setlist /);
+});
+
+test("the upcoming call needs no show and no topic, and its reply is the sent line", () => {
+  assert.deepEqual(upcomingArgv(["uv", "run", "concert-mcp"]), ["uv", "run", "concert-mcp", "--no-send", "upcoming"]);
+  assert.equal(replyOf("Sent: 3 upcoming shows to fan@example.com\nNOT SENT: delivery disabled\n"), "Sent: 3 upcoming shows to fan@example.com");
+  assert.match(USAGE.upcoming, /^Send \/upcoming /);
 });
 
 test("the reply is the output without its status line; a FIX or nothing is no reply", () => {

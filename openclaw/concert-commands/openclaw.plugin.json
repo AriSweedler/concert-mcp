@@ -1,7 +1,7 @@
 {
   "id": "concert-commands",
   "name": "Concert Commands",
-  "description": "The /tickets and /setlist chat commands: a show's links go straight to concert-mcp, with no model turn.",
+  "description": "The /tickets, /setlist and /upcoming chat commands: straight to concert-mcp, with no model turn.",
   "version": "0.1.0",
   "categories": [
     "other"
@@ -16,6 +16,10 @@
     },
     {
       "name": "setlist",
+      "kind": "runtime-slash"
+    },
+    {
+      "name": "upcoming",
       "kind": "runtime-slash"
     }
   ],

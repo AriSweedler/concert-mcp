@@ -28,10 +28,10 @@ uv run concert-mcp add --concert --dry-run --no-send --title 'ZZZ Test Band' --s
    ```sh
    echo 'export GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND=file' >> ~/.zprofile   # or your shell's profile
    export GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND=file
-   gws auth login -s calendar,tasks
+   gws auth login -s calendar,tasks,gmail
    ```
 
-   `-s calendar,tasks` asks Google for the Calendar and Tasks scopes, which is all this package uses (Tasks holds the to-do that reminds you to invite people to a show); add the services your other tools need (`-s calendar,tasks,docs,drive`), not every scope the picker offers. Without the Tasks scope everything else works, and a reply that would have made the to-do says `To-do not made: Google Tasks refused the request.` The OAuth app behind the login must be published (Google Auth Platform › Audience › In production): a refresh token from an app left in Testing expires after seven days, and every add then answers "Google Calendar refused the request".
+   `-s calendar,tasks,gmail` asks Google for the Calendar, Tasks and Gmail scopes, which is all this package uses (Tasks holds the to-do that reminds you to invite people to a show; Gmail sends the what's-next email `/upcoming` asks for, to the account's own address); add the services your other tools need (`-s calendar,tasks,gmail,docs,drive`), not every scope the picker offers. Without the Tasks scope everything else works, and a reply that would have made the to-do says `To-do not made: Google Tasks refused the request.`; without Gmail, `/upcoming` answers that Gmail refused the email, and `healthcheck --probe` fails its `gmail-auth` row. The OAuth app behind the login must be published (Google Auth Platform › Audience › In production): a refresh token from an app left in Testing expires after seven days, and every add then answers "Google Calendar refused the request".
 
 3. Create a calendar named `Concerts` in Google Calendar.
 

@@ -1,11 +1,12 @@
 # concert-commands
 
-An OpenClaw plugin with two chat commands for a show's Telegram topic. No model turn is involved, and the plugin reads no other message: it runs only when a command is typed.
+An OpenClaw plugin with three chat commands: two for a show's Telegram topic, one for any chat. No model turn is involved, and the plugin reads no other message: it runs only when a command is typed.
 
 | Command | What it does |
 |---|---|
 | `/tickets <link>` | records the show's ticket page through `concert-mcp tickets`: the link goes on the calendar event and the Partiful invite is made |
 | `/setlist <link>` | after the show, takes its setlist.fm page through `concert-mcp setlist-playlist`: the setlist playlist is made, and `setlist.fm` and `Setlist playlist` links go on the calendar event and on the Partiful invite |
+| `/upcoming` | in any chat: `concert-mcp upcoming` emails every upcoming concert to the Google account the bot uses, the shows with a Partiful as links to it and the rest with their calendar link written out, and replies `Sent: <n> upcoming shows to <address>` |
 
 A command with no link uses the one the show already has: `/setlist` reads the page again and tops the playlist up, `/tickets` tries the invite again (after a Partiful login, say). A show with no link yet answers that none has been given. A `/tickets <link>` sent before the topic's show is on the calendar (while the screenshot is still being added) is kept, pending, and the add in that topic attaches it when it finishes.
 

@@ -3,6 +3,7 @@
 export const USAGE = {
   tickets: "Send /tickets <link to the ticket page> in the show's topic.",
   setlist: "Send /setlist <link to the show's setlist.fm page> in the show's topic.",
+  upcoming: "Send /upcoming in any chat: I email you every upcoming concert.",
 };
 
 /**
@@ -27,6 +28,11 @@ export function ticketsArgv(command, link, topic) {
 /** The CLI call for a show's setlist.fm page: the setlist playlist, and both links on the event and the invite. */
 export function setlistArgv(command, link, topic) {
   return [...command, "--no-send", "setlist-playlist", `--url=${link}`, `--topic=${topic}`];
+}
+
+/** The CLI call for the what's-next email: no show, no topic; the reply says where it went. */
+export function upcomingArgv(command) {
+  return [...command, "--no-send", "upcoming"];
 }
 
 /**

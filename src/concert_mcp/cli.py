@@ -32,6 +32,7 @@ from concert_mcp.flows.records import concerts_outcome
 from concert_mcp.flows.services import Services
 from concert_mcp.flows.setlist_playlist import setlist_playlist_outcome
 from concert_mcp.flows.teaser import make_teaser, teaser_outcome
+from concert_mcp.flows.upcoming import upcoming_outcome
 from concert_mcp.flows.venues import refresh_venue, venues_outcome
 from concert_mcp.log import log_err, set_level
 from concert_mcp.result import Delivery, FixInput, Kind, Outcome, ProviderError, need, outcome_from
@@ -180,6 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     add("concerts", "every recorded concert and where each of its expressions stands (calendar, playlists, Partiful)")
+    add("upcoming", "mail the owner every upcoming concert: Partiful links, else the calendar link (/upcoming)")
 
     p = add("partiful-login", "log in to Partiful: no --code texts one to CONCERT_MCP_PARTIFUL_PHONE")
     p.add_argument("--code", default="", help="the code Partiful texted")
@@ -409,6 +411,12 @@ def _cmd_tickets(args: argparse.Namespace, settings: Settings) -> int:
 def _cmd_concerts(args: argparse.Namespace, settings: Settings) -> int:
     svc = services.build_services(settings)
     outcome, delivery, text = run_tool(lambda: concerts_outcome(svc), svc, send=False)
+    return emit(outcome, delivery, text, json_mode=args.json_mode)
+
+
+def _cmd_upcoming(args: argparse.Namespace, settings: Settings) -> int:
+    svc = services.build_services(settings)
+    outcome, delivery, text = run_tool(lambda: upcoming_outcome(svc, dry_run=args.dry_run), svc, send=False)
     return emit(outcome, delivery, text, json_mode=args.json_mode)
 
 
@@ -660,6 +668,8 @@ def _dispatch(argv: list[str], stdin: TextIO) -> int:
         return _cmd_tickets(args, settings)
     if command == "concerts":
         return _cmd_concerts(args, settings)
+    if command == "upcoming":
+        return _cmd_upcoming(args, settings)
     if command == "partiful-login":
         return _cmd_partiful_login(args, settings)
     if command == "try-image":

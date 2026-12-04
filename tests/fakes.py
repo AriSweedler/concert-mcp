@@ -572,6 +572,32 @@ class FakeTasks:
         return {"id": task_list, "title": "My Tasks"}
 
 
+class FakeGmail:
+    """GmailApi in memory: the account's address and the messages sent. `fail` names a method that raises
+    ProviderError(`provider`, default 'gws'), `crash` one that raises RuntimeError."""
+
+    def __init__(self, *, address: str = "fan@example.com", fail: str | None = None, provider: str = "gws") -> None:
+        self.address = address
+        self.fail = fail
+        self.provider = provider
+        self.sent: list[dict[str, str]] = []
+        self.calls: list[str] = []
+
+    def _record(self, method: str) -> None:
+        self.calls.append(method)
+        if self.fail == method:
+            raise ProviderError(self.provider, f"gws gmail exited 1: fake {method} failure", GWS_REFUSED)
+
+    def profile_address(self) -> str:
+        self._record("profile_address")
+        return self.address
+
+    def send(self, *, to: str, subject: str, html: str) -> str:
+        self._record("send")
+        self.sent.append({"to": to, "subject": subject, "html": html})
+        return f"msg{len(self.sent)}"
+
+
 class FakeSetlistFm:
     """SetlistFmApi with responses keyed (artist, date, year); a missing key is a 404 (None)."""
 

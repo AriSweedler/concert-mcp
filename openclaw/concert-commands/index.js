@@ -1,17 +1,19 @@
-// concert-commands: two chat commands for a show's topic. No model sees them.
+// concert-commands: three chat commands. No model sees them.
 //
 //   /tickets <link>   the show's ticket page: recorded on the calendar event, and the Partiful invite is made
 //   /setlist <link>   the show's setlist.fm page, after the show: the setlist playlist is made, and both links
 //                     go on the calendar event and on the Partiful invite
 //   /setlist          the page already given is read again and the playlist topped up
+//   /upcoming         any chat: every upcoming concert is emailed to the owner
 //
-// The plugin registers the two commands and does nothing else: it runs only when one is typed, and it reads no
-// other message. Each runs the concert-mcp CLI for the topic it was typed in and hands the CLI's reply back.
+// The plugin registers the commands and does nothing else: it runs only when one is typed, and it reads no other
+// message. /tickets and /setlist run the concert-mcp CLI for the topic they were typed in; /upcoming needs none.
+// Each hands the CLI's reply back.
 import { execFile } from "node:child_process";
 
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
-import { replyOf, setlistArgv, ticketsArgv, topicOf, USAGE } from "./rules.js";
+import { replyOf, setlistArgv, ticketsArgv, topicOf, upcomingArgv, USAGE } from "./rules.js";
 
 const DEFAULT_COMMAND = ["concert-mcp"];
 const DEFAULT_TIMEOUT_MS = 240_000;
@@ -54,10 +56,30 @@ function linkCommand(api, name, description, argv) {
   };
 }
 
+/** `/upcoming`, typed anywhere: runs the what's-next email and replies with where it went. */
+function upcomingCommand(api) {
+  return {
+    name: "upcoming",
+    description: "Email me every upcoming concert.",
+    acceptsArgs: false,
+    handler: async () => {
+      const config = api.pluginConfig ?? {};
+      const command = Array.isArray(config.command) && config.command.length ? config.command : DEFAULT_COMMAND;
+      try {
+        const stdout = await run(upcomingArgv(command), config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+        return { text: replyOf(stdout) ?? "The concert tool did not answer. Try again in a minute." };
+      } catch (error) {
+        api.logger.warn(`concert-commands: concert-mcp did not answer /upcoming (${error})`);
+        return { text: "The concert tool did not answer. Try again in a minute." };
+      }
+    },
+  };
+}
+
 export default definePluginEntry({
   id: "concert-commands",
   name: "Concert Commands",
-  description: "The /tickets and /setlist chat commands: a show's links go straight to concert-mcp, with no model turn.",
+  description: "The /tickets, /setlist and /upcoming chat commands: straight to concert-mcp, with no model turn.",
   register(api) {
     api.registerCommand(
       linkCommand(api, "tickets", "Record this show's ticket link and make its Partiful invite.", ticketsArgv),
@@ -65,5 +87,6 @@ export default definePluginEntry({
     api.registerCommand(
       linkCommand(api, "setlist", "Make this show's setlist playlist from its setlist.fm page.", setlistArgv),
     );
+    api.registerCommand(upcomingCommand(api));
   },
 });

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from concert_mcp.adapters.clock import SystemClock
 from concert_mcp.adapters.gemini_http import GeminiClient
-from concert_mcp.adapters.gws import GwsCalendar, GwsTasks
+from concert_mcp.adapters.gws import GwsCalendar, GwsGmail, GwsTasks
 from concert_mcp.adapters.letterboxd_http import LetterboxdClient
 from concert_mcp.adapters.openclaw import OpenClawChat, OpenClawContext
 from concert_mcp.adapters.partiful_http import PartifulClient
@@ -18,6 +18,7 @@ from concert_mcp.adapters.protocols import (
     Chat,
     Clock,
     FilmLookup,
+    GmailApi,
     GroundedModel,
     LiveContext,
     PartifulApi,
@@ -69,6 +70,7 @@ class Services:
         films: FilmLookup | None = None,
         partiful: PartifulApi | None = None,
         tasks: TasksApi | None = None,
+        gmail: GmailApi | None = None,
     ) -> None:
         self.settings = settings
         self.calendar = calendar
@@ -88,6 +90,7 @@ class Services:
         self.films = films
         self.partiful = partiful
         self.tasks = tasks
+        self.gmail = gmail
 
     @property
     def spotify(self) -> SpotifyApi | None:
@@ -162,6 +165,7 @@ def build_services(settings: Settings | None = None) -> Services:
         films=LetterboxdClient(settings),
         partiful=PartifulClient(settings, clock, state),
         tasks=GwsTasks(settings),
+        gmail=GwsGmail(settings),
         chat=OpenClawChat(settings, clock),
         context=OpenClawContext(settings),
         state=state,
