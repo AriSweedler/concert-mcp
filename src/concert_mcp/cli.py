@@ -36,7 +36,7 @@ from concert_mcp.flows.show_delete import delete_show
 from concert_mcp.flows.teaser import make_teaser, teaser_outcome
 from concert_mcp.flows.upcoming import upcoming_outcome
 from concert_mcp.flows.venues import refresh_venue, venues_outcome
-from concert_mcp.log import log_err, set_level
+from concert_mcp.log import log_err, log_info, set_level
 from concert_mcp.result import Delivery, FixInput, Kind, Outcome, ProviderError, need, outcome_from
 from concert_mcp.text.health import render_health
 from concert_mcp.text.reply import provider_reply, render_teaser_standalone
@@ -160,8 +160,8 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument(
         "--explain",
         action="store_true",
-        help="also ask the bot's model to explain one unexplained failure (off in the launchd job while a heavy "
-        "request can crash the Orin)",
+        help="also ask the bot's model to explain one unexplained failure, when an OpenAI-compatible server holds "
+        "it (not when the primary is Claude; off in the scheduled job)",
     )
     fsub.add_parser("list", help="the saved failures, oldest first")
     q = fsub.add_parser("replay", help="run one saved failure through try-image (dry run)")
@@ -495,7 +495,10 @@ def _cmd_try_image(args: argparse.Namespace, settings: Settings) -> int:
         openclaw = {}
     model_at = (args.model_url, args.model) if args.model_url and args.model else primary_model(openclaw)
     if model_at is None:
-        raise FixInput("no model to ask", "pass --model-url and --model (OpenClaw's config names none)")
+        raise FixInput(
+            "no model to ask",
+            "pass --model-url and --model (OpenClaw's primary model is not on an OpenAI-compatible server)",
+        )
     if args.text:
         ocr = Path(args.text).read_text(encoding="utf-8")
     elif args.image:
@@ -542,6 +545,8 @@ def _cmd_failures(args: argparse.Namespace, settings: Settings) -> int:
             openclaw = {}
         model_at = primary_model(openclaw)
         ask = ChatModelClient(*model_at).complete if model_at and args.explain else None
+        if args.explain and model_at is None:
+            log_info('no explanation asked | reason="OpenClaw\'s primary model is not on an OpenAI-compatible server"')
         saved = collect(settings, OpenClawContext(settings).transcript_since, int(time.time() * 1000), ask=ask)
         for p in saved:
             print(p)

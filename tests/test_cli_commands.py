@@ -125,6 +125,50 @@ def test_failures_collect_list_replay(
     assert code == 1 and out.startswith("FIX: pass a name from")
 
 
+def claude_primary(cfg: Path) -> None:
+    """OpenClaw's config with a primary model that is no OpenAI-compatible server: Claude behind a local proxy."""
+    cfg.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"model": {"primary": "proxy/claude-test-1"}}},
+                "models": {"providers": {"proxy": {"baseUrl": "http://127.0.0.1:1", "api": "anthropic-messages"}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_a_claude_primary_is_never_asked_as_a_chat_completions_server(
+    cli_env: Services, openclaw_json: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    class NeverBuilt:
+        def __init__(self, *a: Any) -> None:
+            raise AssertionError("no client is built for a model that does not speak chat-completions")
+
+    monkeypatch.setattr(chat_model_http, "ChatModelClient", NeverBuilt)
+    claude_primary(openclaw_json)
+    rows = [
+        ("s1", T0, shot("e1", str(tmp_path / "gone.jpg"))),
+        ("s1", T0 + 63_000, assistant("error", "Connection error.")),
+    ]
+    monkeypatch.setattr(openclaw.OpenClawContext, "transcript_since", lambda self, since: rows)
+    # failures collect --explain: the failure is saved, and one plain line says why nothing was asked
+    code, out, err = run(monkeypatch, capsys, ["failures", "collect", "--explain"])
+    folder = Path(out.strip())
+    assert code == 0 and folder.name == str(T0 // 1000)
+    assert (folder / "orin-explanation.txt").read_text().startswith("Not explained yet: ")
+    assert err.count("no explanation asked") == 1 and "Traceback" not in err
+    # without --explain the scheduled job says nothing about it
+    code, _, err = run(monkeypatch, capsys, ["failures", "collect"])
+    assert code == 0 and "no explanation asked" not in err
+    # try-image and failures replay: one FIX line naming --model-url
+    text = tmp_path / "ocr.txt"
+    text.write_text("Godzilla 7pm", encoding="utf-8")
+    for argv in (["try-image", "--text", str(text)], ["failures", "replay", folder.name]):
+        code, out, err = run(monkeypatch, capsys, argv)
+        assert code == 1 and out.startswith("FIX: pass --model-url and --model") and "Traceback" not in err
+
+
 # ---------- gemini, venues ----------
 
 

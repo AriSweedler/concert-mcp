@@ -2,7 +2,7 @@
 
 Pure. A screenshot turn is a user message whose text OpenClaw built as `[Image] / User text: / Description:` (no
 `User text:` when it came with no caption) and whose `__openclaw.media` names the image. It failed when the model
-never answered it: the next assistant message in the session stopped with `error` (the Orin unreachable:
+never answered it: the next assistant message in the session stopped with `error` (its server unreachable:
 "Connection error."), or none came within the grace period. OpenClaw re-queues an unanswered message as text items
 ("[Earlier unanswered user message...]"); those are retries of the same turn, not new ones.
 """

@@ -29,11 +29,17 @@ def openai_tools(tools: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def primary_model(openclaw: Mapping[str, Any]) -> tuple[str, str] | None:
-    """(base URL, model id) of OpenClaw's primary model, e.g. "llama-server/qwen3.5-9b"; None when unset."""
+    """(base URL, model id) of OpenClaw's primary model when an OpenAI-compatible server holds it.
+
+    None when no primary is set, and when its provider names no base URL or another API (`api`, e.g. Claude's
+    "anthropic-messages"): ChatModelClient speaks chat-completions only, so such a model is not asked.
+    """
     primary = openclaw.get("agents", {}).get("defaults", {}).get("model", {}).get("primary", "")
     provider, _, model = str(primary).partition("/")
-    base = openclaw.get("models", {}).get("providers", {}).get(provider, {}).get("baseUrl")
-    return (str(base).rstrip("/"), model) if base and model else None
+    entry = openclaw.get("models", {}).get("providers", {}).get(provider, {})
+    base = entry.get("baseUrl")
+    openai = str(entry.get("api", "openai")).startswith("openai")
+    return (str(base).rstrip("/"), model) if base and model and openai else None
 
 
 def media_command(openclaw: Mapping[str, Any]) -> str | None:
