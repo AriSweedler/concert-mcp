@@ -151,6 +151,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--caption", default="", help="the words sent with the photo, as the user would type them")
     p.add_argument("--model-url", dest="model_url", default="", help="OpenAI-compatible base URL; default OpenClaw's")
     p.add_argument("--model", default="", help="model id; default OpenClaw's primary model")
+    p.add_argument(
+        "--model-key-env",
+        dest="model_key_env",
+        default="",
+        metavar="NAME",
+        help="the environment variable that holds the model's API key; default the key OpenClaw's config gives its "
+        "primary model (none with --model-url)",
+    )
     p.add_argument("--ocr-cmd", dest="ocr_cmd", default="", help="image-to-text command; default OpenClaw's")
     p.add_argument("--tools", default="", help="comma-separated tools to offer; default OpenClaw's toolFilter")
 
@@ -486,19 +494,26 @@ def _cmd_try_image(args: argparse.Namespace, settings: Settings) -> int:
     from concert_mcp import server  # lazy: the CLI works without the mcp SDK installed
     from concert_mcp.adapters.chat_model_http import ChatModelClient
     from concert_mcp.flows.try_image import ocr_image, run_trial
-    from concert_mcp.text.trial import media_command, primary_model, render_trial
+    from concert_mcp.text.trial import media_command, primary_api_key, primary_model, render_trial
 
     settings = dataclasses.replace(settings, dry_run=True, send=False)
     try:
         openclaw = json.loads(settings.openclaw_config.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         openclaw = {}
-    model_at = (args.model_url, args.model) if args.model_url and args.model else primary_model(openclaw)
+    typed = bool(args.model_url and args.model)
+    model_at = (args.model_url, args.model) if typed else primary_model(openclaw)
     if model_at is None:
         raise FixInput(
             "no model to ask",
             "pass --model-url and --model (OpenClaw's primary model is not on an OpenAI-compatible server)",
         )
+    # OpenClaw's key goes only to OpenClaw's model, never to a URL typed on the command line.
+    api_key = None if typed else primary_api_key(openclaw)
+    if args.model_key_env:
+        api_key = os.environ.get(args.model_key_env)
+        if not api_key:
+            raise FixInput(f"no key in ${args.model_key_env}", f"export {args.model_key_env}, or drop --model-key-env")
     if args.text:
         ocr = Path(args.text).read_text(encoding="utf-8")
     elif args.image:
@@ -521,7 +536,7 @@ def _cmd_try_image(args: argparse.Namespace, settings: Settings) -> int:
         caption=args.caption,
         system=server.INSTRUCTIONS,
         tools=server.tool_listing(svc, names),
-        model=ChatModelClient(*model_at),
+        model=ChatModelClient(*model_at, api_key=api_key),
         call_tool=server.call_tool,
     )
     if args.json_mode:
@@ -536,7 +551,7 @@ def _cmd_failures(args: argparse.Namespace, settings: Settings) -> int:
     from concert_mcp.adapters.chat_model_http import ChatModelClient
     from concert_mcp.adapters.openclaw import OpenClawContext
     from concert_mcp.flows.failures import collect, saved_failures
-    from concert_mcp.text.trial import primary_model
+    from concert_mcp.text.trial import primary_api_key, primary_model
 
     if args.failures_command == "collect":
         try:
@@ -544,7 +559,8 @@ def _cmd_failures(args: argparse.Namespace, settings: Settings) -> int:
         except (OSError, ValueError):
             openclaw = {}
         model_at = primary_model(openclaw)
-        ask = ChatModelClient(*model_at).complete if model_at and args.explain else None
+        api_key = primary_api_key(openclaw)
+        ask = ChatModelClient(*model_at, api_key=api_key).complete if model_at and args.explain else None
         if args.explain and model_at is None:
             log_info('no explanation asked | reason="OpenClaw\'s primary model is not on an OpenAI-compatible server"')
         saved = collect(settings, OpenClawContext(settings).transcript_since, int(time.time() * 1000), ask=ask)
@@ -567,7 +583,7 @@ def _cmd_failures(args: argparse.Namespace, settings: Settings) -> int:
     args.image = str(image) if image.exists() else ""
     args.text = "" if image.exists() else str(folder / "text.txt")
     args.caption = (folder / "prompt.txt").read_text(encoding="utf-8")
-    args.model_url = args.model = args.ocr_cmd = args.tools = ""
+    args.model_url = args.model = args.model_key_env = args.ocr_cmd = args.tools = ""
     return _cmd_try_image(args, settings)
 
 

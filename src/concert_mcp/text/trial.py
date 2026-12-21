@@ -42,6 +42,17 @@ def primary_model(openclaw: Mapping[str, Any]) -> tuple[str, str] | None:
     return (str(base).rstrip("/"), model) if base and model and openai else None
 
 
+def primary_api_key(openclaw: Mapping[str, Any]) -> str | None:
+    """The API key OpenClaw's config gives its primary model's provider; None when it gives none.
+
+    Only a literal string counts: an object (a reference OpenClaw resolves itself) is None.
+    """
+    primary = openclaw.get("agents", {}).get("defaults", {}).get("model", {}).get("primary", "")
+    provider = str(primary).partition("/")[0]
+    key = openclaw.get("models", {}).get("providers", {}).get(provider, {}).get("apiKey")
+    return key if isinstance(key, str) and key else None
+
+
 def media_command(openclaw: Mapping[str, Any]) -> str | None:
     """OpenClaw's image-to-text command (tools.media.models[0].command); None when unset."""
     models = openclaw.get("tools", {}).get("media", {}).get("models", [])

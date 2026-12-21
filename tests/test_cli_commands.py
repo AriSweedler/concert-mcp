@@ -15,6 +15,7 @@ from concert_mcp.flows.services import Services
 from concert_mcp.result import ProviderError
 from conftest import run
 from fakes import FakeSpotify, FakeVenueLookup
+from test_chat_model import StubChatServer
 from test_failures import OCR, T0, assistant, shot
 from test_flow_venues import HIT
 
@@ -22,12 +23,17 @@ pytest.importorskip("mcp")
 
 
 class StubModel:
-    """ChatModelClient as try-image constructs it: (base_url, model); one canned tool call."""
+    """ChatModelClient as try-image constructs it: (base_url, model, api_key); one canned tool call.
+
+    `keys` records the api_key of every client built, newest last.
+    """
 
     answer: tuple[str | None, dict[str, Any], str] = ("healthcheck", {}, "")
+    keys: list[str | None] = []
 
-    def __init__(self, base_url: str, model: str) -> None:
+    def __init__(self, base_url: str, model: str, *, api_key: str | None = None) -> None:
         self.at = (base_url, model)
+        StubModel.keys.append(api_key)
 
     def first_tool_call(self, **kw: Any) -> tuple[str | None, dict[str, Any], str]:
         return self.answer
@@ -48,7 +54,7 @@ def openclaw_json(cli_env: Services, tmp_path: Path) -> Path:
         json.dumps(
             {
                 "agents": {"defaults": {"model": {"primary": "llama/qwen"}}},
-                "models": {"providers": {"llama": {"baseUrl": "http://model/v1"}}},
+                "models": {"providers": {"llama": {"baseUrl": "http://model/v1", "apiKey": "config-key-1"}}},
                 "tools": {"media": {"models": [{"command": str(ocr)}]}},
                 "mcp": {"servers": {"concert": {"toolFilter": {"include": ["healthcheck", "lineup"]}}}},
             }
@@ -101,6 +107,51 @@ def test_try_image_fix_lines(cli_env: Services, openclaw_json: Path, tmp_path: P
     assert code == 1 and out.startswith("FIX: pass --ocr-cmd")
 
 
+def test_try_image_sends_which_key(cli_env: Services, openclaw_json: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(chat_model_http, "ChatModelClient", StubModel)
+    monkeypatch.setattr(StubModel, "keys", [])
+    text = tmp_path / "ocr.txt"
+    text.write_text("Godzilla 7pm", encoding="utf-8")
+    typed = ["--model-url", "http://m/v1", "--model", "q"]
+    monkeypatch.setenv("TEST_MODEL_KEY", "env-key-1")
+    for extra in ([], typed, ["--model-key-env", "TEST_MODEL_KEY"], [*typed, "--model-key-env", "TEST_MODEL_KEY"]):
+        code, out, _ = run(monkeypatch, capsys, ["try-image", "--text", str(text), "--json", *extra])
+        assert code == 0 and "key-1" not in out
+    # OpenClaw's model gets OpenClaw's key; a typed URL gets none; --model-key-env names the key for either
+    assert StubModel.keys == ["config-key-1", None, "env-key-1", "env-key-1"]
+    # an empty or unset variable is a FIX line, not a keyless request
+    for unset in (lambda: monkeypatch.setenv("TEST_MODEL_KEY", ""), lambda: monkeypatch.delenv("TEST_MODEL_KEY")):
+        unset()
+        code, out, _ = run(monkeypatch, capsys, ["try-image", "--text", str(text), "--model-key-env", "TEST_MODEL_KEY"])
+        assert code == 1 and out == "FIX: export TEST_MODEL_KEY, or drop --model-key-env\n"
+    assert len(StubModel.keys) == 4
+
+
+def test_try_image_against_a_stub_server_sends_a_key_to_a_typed_url_only_when_named(
+    cli_env: Services, openclaw_json: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("NO_PROXY", "*")
+    text = tmp_path / "ocr.txt"
+    text.write_text("Godzilla 7pm", encoding="utf-8")
+    with StubChatServer("stub-key-1") as stub:
+        typed = ["try-image", "--text", str(text), "--model-url", stub.url, "--model", "m"]
+        code, _, err = run(monkeypatch, capsys, typed)
+        assert code == 1 and "HTTP Error 401" in err
+        monkeypatch.setenv("STUB_KEY", "stub-key-1")
+        code, out, _ = run(monkeypatch, capsys, [*typed, "--model-key-env", "STUB_KEY"])
+        assert code == 0 and "== Model called no tool. It said:\na movie" in out
+        # OpenClaw's own provider entry carries its key to its own URL
+        cfg = json.loads(openclaw_json.read_text())
+        cfg["models"]["providers"]["llama"] = {"baseUrl": stub.url, "apiKey": "stub-key-1"}
+        openclaw_json.write_text(json.dumps(cfg))
+        code, out, _ = run(monkeypatch, capsys, ["try-image", "--text", str(text)])
+        assert code == 0 and "a movie" in out
+    bare, named, config = stub.headers
+    assert "Authorization" not in bare
+    assert named["Authorization"] == config["Authorization"] == "Bearer stub-key-1"
+    assert all(h["User-Agent"].startswith("concert-mcp/") for h in stub.headers)
+
+
 # ---------- failures ----------
 
 
@@ -108,12 +159,14 @@ def test_failures_collect_list_replay(
     cli_env: Services, openclaw_json: Path, tmp_path: Path, monkeypatch, capsys
 ) -> None:
     monkeypatch.setattr(chat_model_http, "ChatModelClient", StubModel)
+    monkeypatch.setattr(StubModel, "keys", [])
     rows = [
         ("s1", T0, shot("e1", str(tmp_path / "gone.jpg"))),
         ("s1", T0 + 63_000, assistant("error", "Connection error.")),
     ]
     monkeypatch.setattr(openclaw.OpenClawContext, "transcript_since", lambda self, since: rows)
     code, out, _ = run(monkeypatch, capsys, ["failures", "collect", "--explain"])
+    assert StubModel.keys == ["config-key-1"]
     folder = Path(out.strip())
     assert code == 0 and folder.name == str(T0 // 1000)
     assert (folder / "orin-explanation.txt").read_text() == "it was a movie\n"
@@ -121,6 +174,7 @@ def test_failures_collect_list_replay(
     assert code == 0 and out.startswith(f"{folder.name}  Connection error.  ")
     code, out, _ = run(monkeypatch, capsys, ["failures", "replay", folder.name])
     assert code == 0 and OCR.splitlines()[0] in out and "== Model called healthcheck" in out
+    assert StubModel.keys == ["config-key-1", "config-key-1"]
     code, out, _ = run(monkeypatch, capsys, ["failures", "replay", "nope"])
     assert code == 1 and out.startswith("FIX: pass a name from")
 

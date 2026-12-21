@@ -12,15 +12,24 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from concert_mcp.adapters.setlistfm_http import user_agent
 from concert_mcp.result import ProviderError
 
 TIMEOUT_S = 300  # a 9B model on a small GPU takes a minute or two with the tools in the prompt
 
 
 class ChatModelClient:
-    def __init__(self, base_url: str, model: str, *, urlopen: Callable[..., Any] = urllib.request.urlopen) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        *,
+        api_key: str | None = None,
+        urlopen: Callable[..., Any] = urllib.request.urlopen,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
+        self._api_key = api_key
         self._urlopen = urlopen
 
     def complete(self, system: str, user: str, *, max_tokens: int = 400) -> str:
@@ -30,10 +39,12 @@ class ChatModelClient:
         return answer["choices"][0]["message"].get("content") or ""
 
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+        # A hosted model's proxy may refuse urllib's own User-Agent, so the request names concert-mcp.
+        headers = {"Content-Type": "application/json", "User-Agent": user_agent()}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
         req = urllib.request.Request(
-            f"{self.base_url}/chat/completions",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
+            f"{self.base_url}/chat/completions", data=json.dumps(body).encode(), headers=headers
         )
         try:
             with self._urlopen(req, timeout=TIMEOUT_S) as resp:

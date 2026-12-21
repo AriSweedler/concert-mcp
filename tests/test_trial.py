@@ -18,6 +18,7 @@ from concert_mcp.proc import run
 from concert_mcp.result import ProviderError
 from concert_mcp.text.trial import (
     Trial,
+    primary_api_key,
     render_trial,
 )
 from fakes import FakeUrlopen, http_error
@@ -54,6 +55,21 @@ def test_render_trial_both_shapes() -> None:
         render_trial(silent)
         == "== OCR (what the model read)\nx\n\n== Model called no tool. It said:\n(nothing)\n\nApprove or deny this event."
     )
+
+
+def test_primary_api_key_is_the_primary_providers_string_key() -> None:
+    def config(provider: dict[str, Any], primary: str = "llama/qwen") -> dict[str, Any]:
+        return {
+            "agents": {"defaults": {"model": {"primary": primary}}},
+            "models": {"providers": {"llama": {"baseUrl": "http://model/v1", **provider}}},
+        }
+
+    assert primary_api_key(config({"apiKey": "test-key-1"})) == "test-key-1"
+    assert primary_api_key(config({})) is None
+    assert primary_api_key(config({"apiKey": ""})) is None
+    assert primary_api_key(config({"apiKey": {"source": "env", "id": "KEY"}})) is None  # a reference, not a key
+    assert primary_api_key(config({"apiKey": "test-key-1"}, primary="")) is None
+    assert primary_api_key({}) is None
 
 
 # ---------- flows/try_image.py ----------
