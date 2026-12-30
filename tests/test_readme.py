@@ -113,10 +113,10 @@ def test_homelab_openclaw_snippet_parses_once_the_path_is_filled_in():
     assert "/path/to/homelab/apps/concert-mcp" in cfg["args"]
 
 
-def test_homelab_doc_carries_the_doctor_pair():
+def test_homelab_doc_names_the_doctors_check():
     text = HOMELAB_DOC.read_text(encoding="utf-8")
-    assert "check_concert_mcp" in text
-    assert "fix_concert_mcp" in text
+    assert "`lab ops check concert-mcp`" in text
+    assert "doctor.sh" not in text
     assert "openclaw mcp doctor concert --probe" in text
 
 

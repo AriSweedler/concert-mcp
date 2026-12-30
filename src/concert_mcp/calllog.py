@@ -1,9 +1,10 @@
 """A line per tool call, on disk (unit calllog): what the model asked for, never what it said.
 
 `<state_dir>/calls.jsonl` gets one JSON object per call: when, the tool, which arguments the model passed and how
-long `source_text` was. No argument values, so nothing from a chat lands in the file. `bin/concert-replay.sh` in the
-homelab prints the lines a replay produced, which is how a bot turn is debugged without reading the gateway's
-transcript: a movie event with no runtime line and `source_text_chars: 0` says the model dropped the ticket text.
+long `source_text` was. No argument values, so nothing from a chat lands in the file. The homelab's
+`lab test concert replay` prints the lines a replay produced, which is how a bot turn is debugged without reading
+the gateway's transcript: a movie event with no runtime line and `source_text_chars: 0` says the model dropped the
+ticket text.
 """
 
 from __future__ import annotations
